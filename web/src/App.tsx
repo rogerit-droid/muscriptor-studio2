@@ -940,7 +940,6 @@ export function App() {
         {tab === "suno" && (
           <SunoStudioPanel
             lang={lang}
-            isAdminFree={Boolean(user.unlimited_tokens || user.is_admin)}
             pianoRollTitle={projectName}
             pianoRollBpm={bpm}
             pianoRollKey={musicalKey}
