@@ -941,7 +941,6 @@ export function App() {
           <SunoStudioPanel
             lang={lang}
             isAdminFree={Boolean(user.unlimited_tokens || user.is_admin)}
-            audio={audio}
             pianoRollTitle={projectName}
             pianoRollBpm={bpm}
             pianoRollKey={musicalKey}
