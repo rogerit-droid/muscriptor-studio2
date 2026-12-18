@@ -98,20 +98,20 @@ export function SunoStudioPanel(props: {
   async function handleCreateSong() {
     setBusy("create");
     setError(null);
-    setInfoMsg(null);
+    setInfoMsg("Đang gửi tác vụ vào hàng đợi ACE-Step 1.5...");
     try {
-      const res = await apiFetch<{
-        song: SunoSong;
-        project: ProjectFull;
+      const queued = await apiFetch<{
+        job_id: string;
+        status: string;
+        quota: { used: number; limit: number; remaining: number };
         token_charge: { balance_after: number };
-        quota?: { used: number; limit: number; remaining: number };
       }>(instrumental ? "/api/v1/music/instrumental" : "/api/v1/music/song", {
         method: "POST",
         body: JSON.stringify({
           prompt,
           title,
           style,
-          lyrics,
+          lyrics: instrumental ? "" : lyrics,
           custom_mode: customMode,
           instrumental,
           vocal_gender: vocalGender,
@@ -123,10 +123,39 @@ export function SunoStudioPanel(props: {
           persona_id: selectedPersonaId || null,
         }),
       });
-      onBalanceUpdate(res.token_charge.balance_after);
-      setSongs((prev) => [res.song, ...prev]);
-      setActiveSong(res.song);
-      setInfoMsg(`Đã tạo "${res.song.title}". Còn ${res.quota?.remaining ?? "—"} / ${res.quota?.limit ?? "—"} lượt miễn phí hôm nay (UTC).`);
+
+      let completed: {
+        status: string;
+        song?: SunoSong;
+        token_charge?: { balance_after: number };
+        quota?: { used: number; limit: number; remaining: number };
+        queue_position?: number | null;
+        eta_seconds?: number | null;
+        error?: string;
+      } | null = null;
+
+      // Poll the durable Firestore job; each request is short and safe for Vercel Hobby.
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
+        completed = await apiFetch<NonNullable<typeof completed>>(
+          `/api/v1/music/jobs/${queued.job_id}`,
+        );
+        if (completed.status === "completed" && completed.song) break;
+        if (completed.status === "failed") throw new Error(completed.error || "ACE-Step không tạo được bài hát.");
+        const queueText = completed.queue_position
+          ? ` · vị trí hàng đợi ${completed.queue_position}`
+          : "";
+        setInfoMsg(`ACE-Step đang ${completed.status === "running" ? "tạo nhạc" : "xếp hàng"}${queueText}. Vui lòng giữ trang này mở.`);
+      }
+
+      if (!completed || completed.status !== "completed" || !completed.song) {
+        throw new Error(`Tác vụ vẫn đang xử lý. Mã tác vụ: ${queued.job_id}. Vui lòng chờ và không gửi yêu cầu tạo trùng.`);
+      }
+      onBalanceUpdate(completed.token_charge?.balance_after ?? queued.token_charge.balance_after);
+      setSongs((prev) => [completed!.song!, ...prev]);
+      setActiveSong(completed.song);
+      const quota = completed.quota || queued.quota;
+      setInfoMsg(`Đã tạo "${completed.song.title}". Còn ${quota.remaining} / ${quota.limit} lượt miễn phí hôm nay (UTC).`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
