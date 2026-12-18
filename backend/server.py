@@ -61,7 +61,7 @@ from backend.music_engine.mt3_vocab import (
     MT3_INSTRUMENT_GM_PROGRAM,
 )
 from backend.music_engine.free_quota import FreeQuotaExceeded, reserve_free_generation, release_free_generation
-from backend.music_engine.music_job_store import create_music_job, get_music_job, update_music_job
+from backend.music_engine.music_job_store import claim_music_job_finalization, create_music_job, get_music_job, update_music_job
 from backend.music_engine.ace_step_provider import poll_ace_step_task, submit_ace_step_task
 from backend.music_engine.suno_engine import (
     _generate_cover_svg,
@@ -903,6 +903,8 @@ def create_app() -> FastAPI:
             return {"status": "completed", "already_completed": True}
         if job.get("status") == "failed":
             return {"status": "failed", "error": job.get("error", "Tác vụ đã thất bại.")}
+        if job.get("status") == "finalizing":
+            return {"status": "running", "message": "Đang lưu bản thu hoàn tất."}
 
         try:
             result = await poll_ace_step_task(
@@ -937,6 +939,9 @@ def create_app() -> FastAPI:
             finally:
                 update_music_job(job_id, {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")})
             return {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")}
+
+        if not claim_music_job_finalization(job_id):
+            return {"status": "running", "message": "Tác vụ đang được một tiến trình khác hoàn tất."}
 
         meta = job.get("metadata") or {}
         title = str(meta.get("title") or "AuraSonic Song")
