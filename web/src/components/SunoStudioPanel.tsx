@@ -428,8 +428,7 @@ export function SunoStudioPanel(props: {
             ? (instrumental ? "Đang tạo nhạc không lời..." : "Đang tạo ca khúc có giọng hát AI...")
             : instrumental
               ? "Tạo Nhạc Không Lời · Miễn phí trong quota"
-              : "Tạo Ca Khúc Có Ca Sĩ AI · Miễn phí trong quota"} tokens)`)
-              : (isAdminFree ? "Tạo Ca Khúc Có Ca Sĩ AI (0 Tokens)" : `Tạo Ca Khúc Có Ca Sĩ AI (${estimate?.total_tokens ?? "..."} tokens)`)}
+              : "Tạo Ca Khúc Có Ca Sĩ AI · Miễn phí trong quota"}
         </button>
       </div>
 
