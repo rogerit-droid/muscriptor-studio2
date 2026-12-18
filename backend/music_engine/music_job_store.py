@@ -46,8 +46,9 @@ def update_music_job(job_id: str, updates: dict[str, Any]) -> None:
 
 def claim_music_job_finalization(job_id: str) -> bool:
     """Atomically ensure only one poller finalizes a completed provider task."""
-    ref = _jobs_collection().document(job_id)
-    transaction = ref._client.transaction()
+    client = firestore.client(app=_firebase_app())
+    ref = client.collection("aurasonic_music_jobs").document(job_id)
+    transaction = client.transaction()
 
     @firestore.transactional
     def _claim(tx):
