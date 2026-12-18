@@ -9,7 +9,6 @@ from urllib.parse import urljoin
 
 import httpx
 
-from backend.music_engine.audio_dsp import SAMPLE_RATE, decode_audio_bytes, encode_wav_bytes
 
 
 class AceStepError(RuntimeError):
@@ -73,7 +72,7 @@ async def submit_ace_step_task(
         "sample_query": caption if sample_mode else "",
         "task_type": "text2music",
         "audio_duration": max(10, min(600, int(duration_s))),
-        "audio_format": "wav",
+        "audio_format": "mp3",
         "vocal_language": (vocal_language or "unknown").split("-")[0].lower(),
         "thinking": True,
         "use_format": False,
@@ -152,12 +151,11 @@ async def poll_ace_step_task(task_id: str, native_api: bool) -> dict[str, Any]:
         audio_url = audio_path if str(audio_path).startswith("http") else urljoin(base_url, str(audio_path).lstrip("/"))
         audio_resp = await client.get(audio_url, headers=headers)
         audio_resp.raise_for_status()
-        audio_pcm, _ = decode_audio_bytes(audio_resp.content, target_sr=SAMPLE_RATE, mono=False)
-        wav_bytes = encode_wav_bytes(audio_pcm, SAMPLE_RATE)
         metas = completed.get("metas") or {}
         return {
             "status": "succeeded",
-            "audio_bytes": wav_bytes,
+            "audio_bytes": audio_resp.content,
+            "audio_format": "mp3",
             "bpm": int(metas.get("bpm") or 110),
             "musical_key": str(metas.get("keyscale") or "C Major").split()[0],
             "duration_s": float(metas.get("duration") or 32),
