@@ -10,10 +10,8 @@ import {
   Download,
   FastForward,
   Music4,
-  Radio,
   RefreshCw,
   Sparkles,
-  Square,
   UserCheck,
   Wand2,
 } from "lucide-react";
@@ -80,10 +78,6 @@ export function SunoStudioPanel(props: {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [activeSong, setActiveSong] = useState<SunoSong | null>(null);
 
-  // Web Audio + Web Speech API rhythm-synced preview
-  const [syncPlaying, setSyncPlaying] = useState(false);
-  const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
-  const syncTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     apiFetch<{ songs: SunoSong[]; personas: PersonaItem[] }>("/api/songs")
@@ -105,11 +99,7 @@ export function SunoStudioPanel(props: {
       .catch(() => {});
   }, [durationS, instrumental, modelVer]);
 
-  useEffect(() => {
-    return () => {
-      stopSyncedPreview();
-    };
-  }, []);
+
 
   function importFromPianoRoll() {
     const insts = Array.from(new Set(pianoRollNotes.map((n) => n.instrument))).join(", ");
@@ -118,72 +108,6 @@ export function SunoStudioPanel(props: {
     setPrompt(`Phát triển ca khúc dựa trên bản phối ${pianoRollTitle} (${pianoRollBpm} BPM, giọng ${pianoRollKey} ${pianoRollScale}, ${pianoRollNotes.length} nốt)`);
     setCustomMode(true);
     setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang Suno AI Vocal Publisher!`);
-  }
-
-  function stopSyncedPreview() {
-    if (syncTimerRef.current !== null) {
-      window.clearInterval(syncTimerRef.current);
-      syncTimerRef.current = null;
-    }
-    audio.stop();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSyncPlaying(false);
-    setActiveLineIdx(-1);
-  }
-
-  function startSyncedPreview() {
-    if (syncPlaying) {
-      stopSyncedPreview();
-      return;
-    }
-    const textSource = activeSong?.lyrics || lyrics;
-    const lines = textSource
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l && !/^\[.*\]$/.test(l) && !/^\(.*\)$/.test(l));
-
-    const beatSec = 60 / Math.max(40, pianoRollBpm || 110);
-    const barSec = beatSec * 4;
-
-    audio.stop();
-    audio.play();
-    setSyncPlaying(true);
-
-    if (!lines.length || !("speechSynthesis" in window)) return;
-
-    const speechLang = LANGUAGES.find((l) => l.code === singLang)?.speechLang || "vi-VN";
-    let lastSpokenIdx = -1;
-
-    const speakLine = (idx: number) => {
-      if (idx >= lines.length) return;
-      const utt = new SpeechSynthesisUtterance(lines[idx]);
-      utt.lang = speechLang;
-      utt.rate = Math.max(0.8, Math.min(1.25, (pianoRollBpm || 110) / 110));
-      utt.pitch = vocalGender === "female" ? 1.18 : 0.84;
-      utt.volume = 0.95;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utt);
-    };
-
-    speakLine(0);
-    setActiveLineIdx(0);
-    lastSpokenIdx = 0;
-
-    syncTimerRef.current = window.setInterval(() => {
-      const pos = audio.currentTime;
-      const idx = Math.floor(pos / barSec);
-      if (idx >= lines.length) {
-        stopSyncedPreview();
-        return;
-      }
-      if (idx !== lastSpokenIdx) {
-        lastSpokenIdx = idx;
-        setActiveLineIdx(idx);
-        speakLine(idx);
-      }
-    }, 150);
   }
 
   async function handleWriteLyrics() {
@@ -331,11 +255,6 @@ export function SunoStudioPanel(props: {
       setBusy(null);
     }
   }
-
-  const singableLines = (activeSong?.lyrics || lyrics)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !/^\[.*\]$/.test(l) && !/^\(.*\)$/.test(l));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
