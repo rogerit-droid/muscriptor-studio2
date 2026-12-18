@@ -143,7 +143,7 @@ export function SunoStudioPanel(props: {
         song: SunoSong;
         project: ProjectFull;
         token_charge: { balance_after: number };
-      }>("/api/v1/music/generate", {
+      }>(instrumental ? "/api/v1/music/instrumental" : "/api/v1/music/song", {
         method: "POST",
         body: JSON.stringify({
           prompt,
