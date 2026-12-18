@@ -121,7 +121,7 @@ export function SunoStudioPanel(props: {
         }),
       });
 
-      let completed: {
+      type JobPollResponse = {
         status: string;
         song?: SunoSong;
         token_charge?: { balance_after: number };
@@ -129,12 +129,13 @@ export function SunoStudioPanel(props: {
         queue_position?: number | null;
         eta_seconds?: number | null;
         error?: string;
-      } | null = null;
+      };
+      let completed: JobPollResponse | null = null;
 
       // Poll the durable Firestore job; each request is short and safe for Vercel Hobby.
       for (let attempt = 0; attempt < 120; attempt += 1) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
-        completed = await apiFetch<NonNullable<typeof completed>>(
+        completed = await apiFetch<JobPollResponse>(
           `/api/v1/music/jobs/${queued.job_id}`,
         );
         if (completed.status === "completed" && completed.song) break;
