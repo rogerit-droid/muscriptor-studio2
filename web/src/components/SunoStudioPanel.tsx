@@ -52,10 +52,7 @@ export function SunoStudioPanel(props: {
   const [prompt, setPrompt] = useState("Một bản ballad cảm xúc về thành phố rực sáng trong đêm mưa");
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState("V-Pop Emotional Ballad, Piano, Strings");
-  const [lyrics, setLyrics] = useState(
-    "[Intro]\n(Dạo piano nhẹ nhàng)\n\n[Verse 1]\nĐêm buông xuống trên con đường quen thuộc\nTừng nốt nhạc khẽ vang lên trong không gian\n\n[Chorus]\nHãy cất tiếng hát cùng ánh sáng bình minh\nVượt qua giông tố để thấy tim mình bình yên\n\n[Outro]\n(Nhạc nhỏ dần)"
-  );
-  const [instrumental, setInstrumental] = useState(false);
+  const [lyrics, setLyrics] = useState("");  const [instrumental, setInstrumental] = useState(false);
   const [vocalGender, setVocalGender] = useState<"female" | "male">("female");
   const modelVer = "ace-step-1.5";
   const [durationS, setDurationS] = useState(32);
@@ -395,7 +392,7 @@ export function SunoStudioPanel(props: {
         <div className="grid grid-cols-3 gap-2 text-[11px] text-[#aaacb9]">
           <label>
             Thời lượng: {durationS}s
-            <input type="range" min={16} max={90} step={4} value={durationS} onChange={(e) => setDurationS(Number(e.target.value))} className="w-full accent-[#38bdf8]" />
+            <input type="range" min={16} max={60} step={4} value={durationS} onChange={(e) => setDurationS(Number(e.target.value))} className="w-full accent-[#38bdf8]" />
           </label>
           <label>
             Weirdness: {Math.round(weirdness * 100)}%
