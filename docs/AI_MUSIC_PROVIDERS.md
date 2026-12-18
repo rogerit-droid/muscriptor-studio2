@@ -21,8 +21,9 @@ These variables must remain scoped to the Preview branch. Do not copy them to Pr
 ## Free-tier and queue limitations
 
 - The upstream hosted Space controls its own GPU quota, queue, sleep/wake behavior, and availability. AuraSonic cannot promise unlimited free inference or a fixed wait time.
-- The current Vercel integration uses the upstream queue and a bounded request poll. A production-grade per-user daily quota and durable job-status store still require a persistent shared database/queue; do not implement those using process-local memory or ephemeral SQLite on Vercel.
-- The existing application token estimate/charge is still in place. Do not describe the app as having a zero-token free allowance until an explicit quota policy and persistent quota ledger are implemented.
+- AuraSonic enforces an initial quota of 2 successful generation reservations per user per UTC day through Firestore collection `aurasonic_music_daily_quota`. Configure `AURASONIC_FREE_DAILY_GENERATIONS` per environment to change the limit.
+- Generation requests use the provider queue and currently poll the provider within the Vercel request. This is a Preview implementation; if queue wait exceeds the function execution window, move to a durable asynchronous job/status flow before broad production release.
+- Successful generation does not deduct application tokens. Failed provider calls release the Firestore quota reservation; a timeout may still mean the upstream job is running, so do not retry repeatedly until its status is checked.
 
 ## YuE (secondary evaluation)
 
