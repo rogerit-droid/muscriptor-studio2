@@ -291,6 +291,7 @@ class SongDownloadRequest(BaseModel):
     audio_b64: str
     title: str = "AuraSonic Song"
     format: str = "wav"  # wav | mp3
+    source_format: str = "wav"
 
 
 # ---- Auth Dependencies ------------------------------------------------------
@@ -973,7 +974,13 @@ def create_app() -> FastAPI:
             duration_s=duration_s,
             audio_b64=audio_b64,
             cover_svg=cover_svg,
-            metadata={"provider": "ACE-Step 1.5", "provider_task_id": job["provider_task_id"], "instruments": [], "timestamps": []},
+            metadata={
+                "provider": "ACE-Step 1.5",
+                "provider_task_id": job["provider_task_id"],
+                "audio_format": result.get("audio_format", "mp3"),
+                "instruments": [],
+                "timestamps": [],
+            },
         )
         update_music_job(job_id, {"status": "completed", "song_id": song["id"], "project_id": project["id"]})
         return {
@@ -1335,13 +1342,21 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="Dữ liệu audio base64 không hợp lệ.") from exc
 
         try:
-            out_bytes, mime = await asyncio.to_thread(
-                _encode_audio_via_ffmpeg,
-                wav_bytes,
-                fmt,
-                title=body.title,
-                artist=user["display_name"],
-            )
+            source_format = body.source_format.lower().lstrip(".")
+            if source_format == "mp3" and fmt == "mp3":
+                out_bytes, mime = wav_bytes, "audio/mpeg"
+            else:
+                input_wav = wav_bytes
+                if source_format == "mp3":
+                    samples, sample_rate = decode_audio_bytes(wav_bytes, target_sr=SAMPLE_RATE, mono=False)
+                    input_wav = encode_wav_bytes(samples, sample_rate)
+                out_bytes, mime = await asyncio.to_thread(
+                    _encode_audio_via_ffmpeg,
+                    input_wav,
+                    fmt,
+                    title=body.title,
+                    artist=user["display_name"],
+                )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Lỗi chuyển đổi {fmt.upper()}: {exc}") from exc
 
