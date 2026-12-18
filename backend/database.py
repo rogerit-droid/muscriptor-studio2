@@ -10,6 +10,13 @@ import secrets
 import sqlite3
 import threading
 import uuid
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:  # SQLite-only local environments may omit the PostgreSQL driver
+    psycopg = None
+    dict_row = None
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -87,8 +94,51 @@ def _hash_token(token: str) -> str:
     return hmac.new(SESSION_SECRET, token.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+class _PostgresConnection:
+    """Small DB-API compatibility layer for the existing qmark-based SQL code."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql: str, params=()):
+        # Existing application queries use SQLite's qmark placeholders.
+        return self._conn.execute(sql.replace("?", "%s"), params or ())
+
+    def executescript(self, script: str):
+        # The schema script contains ordinary DDL statements separated by semicolons.
+        for statement in script.split(";"):
+            statement = statement.strip()
+            if statement:
+                self._conn.execute(statement)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
 @contextmanager
 def get_conn():
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if database_url:
+        if psycopg is None:
+            raise RuntimeError("DATABASE_URL is set but psycopg is not installed")
+        # Supabase Transaction Pooler: disable prepared statements for port 6543.
+        raw = psycopg.connect(
+            database_url,
+            row_factory=dict_row,
+            prepare_threshold=None,
+            connect_timeout=10,
+        )
+        conn = _PostgresConnection(raw)
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
+
+    # Keep SQLite for local development and isolated unit tests.
     db_path = _resolve_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=15.0)
@@ -244,7 +294,16 @@ def init_db() -> None:
         )
 
         # Safe column migration if upgrading existing local DB
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if isinstance(conn, _PostgresConnection):
+            cols = {
+                r["column_name"]
+                for r in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'users'"
+                ).fetchall()
+            }
+        else:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "is_admin" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
         if "unlimited_tokens" not in cols:
@@ -265,7 +324,7 @@ def init_db() -> None:
         conn.commit()
 
 
-def _user_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+def _user_dict(row: Any | None) -> dict[str, Any] | None:
     if row is None:
         return None
     d = dict(row)
