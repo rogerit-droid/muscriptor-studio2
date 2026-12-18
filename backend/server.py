@@ -943,51 +943,57 @@ def create_app() -> FastAPI:
         if not claim_music_job_finalization(job_id):
             return {"status": "running", "message": "Tác vụ đang được một tiến trình khác hoàn tất."}
 
-        meta = job.get("metadata") or {}
-        title = str(meta.get("title") or "AuraSonic Song")
-        instrumental = bool(meta.get("instrumental"))
-        lyrics = "" if instrumental else str(result.get("lyrics") or meta.get("lyrics") or "")
-        audio_b64 = base64.b64encode(result["audio_bytes"]).decode("ascii")
-        style = str(meta.get("style") or "ACE-Step 1.5")
-        duration_s = float(result.get("duration_s") or meta.get("duration_s") or 32)
-        bpm = int(result.get("bpm") or 110)
-        musical_key = str(result.get("musical_key") or "C")
-        cover_svg = _generate_cover_svg(title, style, str(meta.get("prompt") or title))
+        try:
+            meta = job.get("metadata") or {}
+            title = str(meta.get("title") or "AuraSonic Song")
+            instrumental = bool(meta.get("instrumental"))
+            lyrics = "" if instrumental else str(result.get("lyrics") or meta.get("lyrics") or "")
+            audio_b64 = base64.b64encode(result["audio_bytes"]).decode("ascii")
+            style = str(meta.get("style") or "ACE-Step 1.5")
+            duration_s = float(result.get("duration_s") or meta.get("duration_s") or 32)
+            bpm = int(result.get("bpm") or 110)
+            musical_key = str(result.get("musical_key") or "C")
+            cover_svg = _generate_cover_svg(title, style, str(meta.get("prompt") or title))
+    
+            project = db.save_project(
+                user["id"],
+                name=title,
+                bpm=bpm,
+                beats_per_bar=4,
+                musical_key=musical_key,
+                scale_type="major",
+                duration_s=duration_s,
+                notes=[],
+                tracks=[],
+                ai_prompt=str(meta.get("prompt") or ""),
+            )
+            song = db.save_song(
+                user["id"],
+                project_id=project["id"],
+                title=project["name"],
+                style=style,
+                lyrics=lyrics,
+                vocal_gender="instrumental" if instrumental else str(meta.get("vocal_gender") or "female"),
+                model_version="ACE-Step 1.5",
+                bpm=bpm,
+                musical_key=musical_key,
+                duration_s=duration_s,
+                audio_b64=audio_b64,
+                cover_svg=cover_svg,
+                metadata={
+                    "provider": "ACE-Step 1.5",
+                    "provider_task_id": job["provider_task_id"],
+                    "audio_format": result.get("audio_format", "mp3"),
+                    "instruments": [],
+                    "timestamps": [],
+                },
+            )
+            update_music_job(job_id, {"status": "completed", "song_id": song["id"], "project_id": project["id"]})
+    
+        except Exception as exc:
+            update_music_job(job_id, {"status": "queued", "last_finalize_error": str(exc)[:400]})
+            raise HTTPException(status_code=503, detail="Đã tạo audio nhưng chưa lưu được bản thu; hãy tiếp tục kiểm tra tác vụ này.") from exc
 
-        project = db.save_project(
-            user["id"],
-            name=title,
-            bpm=bpm,
-            beats_per_bar=4,
-            musical_key=musical_key,
-            scale_type="major",
-            duration_s=duration_s,
-            notes=[],
-            tracks=[],
-            ai_prompt=str(meta.get("prompt") or ""),
-        )
-        song = db.save_song(
-            user["id"],
-            project_id=project["id"],
-            title=project["name"],
-            style=style,
-            lyrics=lyrics,
-            vocal_gender="instrumental" if instrumental else str(meta.get("vocal_gender") or "female"),
-            model_version="ACE-Step 1.5",
-            bpm=bpm,
-            musical_key=musical_key,
-            duration_s=duration_s,
-            audio_b64=audio_b64,
-            cover_svg=cover_svg,
-            metadata={
-                "provider": "ACE-Step 1.5",
-                "provider_task_id": job["provider_task_id"],
-                "audio_format": result.get("audio_format", "mp3"),
-                "instruments": [],
-                "timestamps": [],
-            },
-        )
-        update_music_job(job_id, {"status": "completed", "song_id": song["id"], "project_id": project["id"]})
         return {
             "status": "completed",
             "song": song,
