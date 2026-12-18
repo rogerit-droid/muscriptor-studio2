@@ -933,7 +933,7 @@ def create_app() -> FastAPI:
 
         if result["status"] == "failed":
             try:
-                release_free_generation(user["id"])
+                release_free_generation(user["id"], (job.get("quota") or {}).get("day_utc"))
             finally:
                 update_music_job(job_id, {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")})
             return {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")}
