@@ -43,3 +43,21 @@ def update_music_job(job_id: str, updates: dict[str, Any]) -> None:
     safe = dict(updates)
     safe["updated_at"] = firestore.SERVER_TIMESTAMP
     _jobs_collection().document(job_id).set(safe, merge=True)
+
+def claim_music_job_finalization(job_id: str) -> bool:
+    """Atomically ensure only one poller finalizes a completed provider task."""
+    ref = _jobs_collection().document(job_id)
+    transaction = ref._client.transaction()
+
+    @firestore.transactional
+    def _claim(tx):
+        snapshot = ref.get(transaction=tx)
+        if not snapshot.exists:
+            return False
+        status = (snapshot.to_dict() or {}).get("status")
+        if status in ("completed", "finalizing", "failed"):
+            return False
+        tx.update(ref, {"status": "finalizing", "updated_at": firestore.SERVER_TIMESTAMP})
+        return True
+
+    return bool(_claim(transaction))
