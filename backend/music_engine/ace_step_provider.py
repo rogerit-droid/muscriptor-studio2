@@ -78,36 +78,64 @@ async def generate_ace_step_song(
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         try:
             submit = await client.post(urljoin(base_url, "release_task"), headers=headers, json=payload)
+            native_api = False
+            if submit.status_code in (404, 405):
+                # Compatibility with the hosted ACE-Step REST deployment dialect.
+                hosted_payload = {
+                    "caption": caption,
+                    "lyrics": "[Instrumental]" if instrumental else lyrics,
+                    "thinking": True,
+                    "vocal_language": payload["vocal_language"],
+                    "audio_format": "wav",
+                    "audio_duration": payload["audio_duration"],
+                    "model": payload["model"],
+                    "batch_size": 1,
+                }
+                submit = await client.post(
+                    urljoin(base_url, "v1/music/generate"),
+                    headers=headers,
+                    json=hosted_payload,
+                )
+                native_api = True
             submit.raise_for_status()
             submitted = _unwrap(submit.json())
-            task_id = submitted.get("task_id") or submitted.get("taskId")
+            task_id = submitted.get("task_id") or submitted.get("job_id") or submitted.get("taskId")
             if not task_id:
-                raise AceStepError("ACE-Step không trả task_id; kiểm tra ACESTEP_API_URL có phải Native REST API không.")
+                raise AceStepError("ACE-Step không trả task_id/job_id; kiểm tra ACESTEP_API_URL có phải API server không.")
             completed: dict[str, Any] | None = None
-            # ACE-Step maintains the actual shared queue; poll without creating a local
-            # in-memory queue that would be lost between Vercel serverless invocations.
+            # The provider owns the shared queue; no ephemeral local queue is used on Vercel.
             for _ in range(90):
                 await asyncio.sleep(2)
-                poll = await client.post(
-                    urljoin(base_url, "query_result"),
-                    headers=headers,
-                    json={"task_id_list": [task_id]},
-                )
-                poll.raise_for_status()
-                data = _unwrap(poll.json())
-                rows = data if isinstance(data, list) else data.get("results", data.get("data", []))
-                if not rows:
-                    continue
-                row = rows[0]
-                status = int(row.get("status", 0))
-                if status == 2:
+                if native_api:
+                    poll = await client.get(
+                        urljoin(base_url, f"v1/jobs/{task_id}"),
+                        headers=headers,
+                    )
+                    poll.raise_for_status()
+                    row = _unwrap(poll.json())
+                else:
+                    poll = await client.post(
+                        urljoin(base_url, "query_result"),
+                        headers=headers,
+                        json={"task_id_list": [task_id]},
+                    )
+                    poll.raise_for_status()
+                    data = _unwrap(poll.json())
+                    rows = data if isinstance(data, list) else data.get("results", data.get("data", []))
+                    if not rows:
+                        continue
+                    row = rows[0]
+                status = row.get("status", 0)
+                if status in (2, "2", "failed", "error"):
                     raise AceStepError(str(row.get("error") or "ACE-Step generation failed."))
-                if status == 1:
-                    completed = _parse_result(row.get("result"))
+                if status in (1, "1", "succeeded", "completed", "success"):
+                    raw_result = row.get("result", row)
+                    completed = _parse_result(raw_result)
                     break
             if completed is None:
                 raise AceStepError("ACE-Step vẫn đang xử lý sau 180 giây. Vui lòng thử lại sau; không tạo âm thanh giả.")
-            audio_path = completed.get("file") or completed.get("audio_path")
+            audio_paths = completed.get("audio_paths") or []
+            audio_path = completed.get("file") or completed.get("audio_path") or completed.get("first_audio_path") or (audio_paths[0] if audio_paths else None)
             if not audio_path:
                 raise AceStepError("ACE-Step báo hoàn tất nhưng không có đường dẫn audio.")
             audio_url = audio_path if audio_path.startswith("http") else urljoin(base_url, audio_path.lstrip("/"))
