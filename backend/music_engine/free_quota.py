@@ -21,9 +21,9 @@ class FreeQuotaExceeded(RuntimeError):
         super().__init__(f"Bạn đã dùng hết {limit} lượt tạo nhạc miễn phí hôm nay.")
 
 
-def _quota_context(user_id: str) -> tuple[Any, Any, int, str]:
+def _quota_context(user_id: str, day_override: str | None = None) -> tuple[Any, Any, int, str]:
     limit = max(1, int(os.environ.get("AURASONIC_FREE_DAILY_GENERATIONS", "2")))
-    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    day = day_override or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     user_hash = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
     app = _firebase_app()
     client = firestore.client(app=app)
@@ -56,11 +56,11 @@ def reserve_free_generation(user_id: str) -> dict[str, int]:
         return next_used
 
     used = int(_reserve(transaction))
-    return {"used": used, "limit": limit, "remaining": max(0, limit - used)}
+    return {"used": used, "limit": limit, "remaining": max(0, limit - used), "day_utc": day}
 
 
-def release_free_generation(user_id: str) -> None:
-    client, ref, limit, day = _quota_context(user_id)
+def release_free_generation(user_id: str, day_utc: str | None = None) -> None:
+    client, ref, limit, day = _quota_context(user_id, day_utc)
     transaction = client.transaction()
 
     @firestore.transactional
