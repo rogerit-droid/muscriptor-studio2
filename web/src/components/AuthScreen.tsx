@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { checkUsername, loginUser, registerUser } from "../api";
+import { createUserWithEmailAndPassword, GoogleAuthProvider, signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
+import { firebaseAuth } from "../lib/firebase";
+import { checkUsername, linkFirebaseAccount, loginUser, registerUser } from "../api";
 import { LANGUAGES, tr, type LangCode } from "../i18n";
 import type { SubscriptionPlan, UserProfile } from "../types";
 import { CheckCircle2, Coins, Globe, Music2, ShieldCheck, Sparkles } from "lucide-react";
@@ -18,6 +20,7 @@ export function AuthScreen(props: {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleNeedsLink, setGoogleNeedsLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [usernameStatus, setUsernameStatus] = useState<{
     available: boolean;
@@ -52,27 +55,75 @@ export function AuthScreen(props: {
     setError(null);
     setBusy(true);
     try {
+      if (googleNeedsLink) {
+        const legacy = await loginUser(identifier, password);
+        await linkFirebaseAccount(legacy.token);
+        onSuccess(legacy.user, legacy.plan);
+        return;
+      }
+
       if (mode === "login") {
-        const res = await loginUser(identifier, password);
-        onSuccess(res.user, res.plan);
-      } else {
-        if (password !== confirmPassword) {
-          throw new Error("Mật khẩu xác nhận không khớp.");
+        // First prove ownership with the existing account system.
+        const legacy = await loginUser(identifier, password);
+        let firebaseCredential;
+        try {
+          firebaseCredential = await signInWithEmailAndPassword(firebaseAuth, legacy.user.email, password);
+        } catch (firebaseError) {
+          const code = (firebaseError as { code?: string }).code;
+          if (code === "auth/user-not-found") {
+            firebaseCredential = await createUserWithEmailAndPassword(firebaseAuth, legacy.user.email, password);
+          } else if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
+            throw new Error("Tài khoản Firebase cùng email đã tồn tại nhưng mật khẩu khác. Hãy dùng Google Sign-In (nếu tài khoản được tạo bằng Google) hoặc khôi phục mật khẩu Firebase; tài khoản cũ vẫn được giữ nguyên.");
+          } else {
+            throw firebaseError;
+          }
         }
-        const res = await registerUser({
+        await firebaseCredential.user.getIdToken(true);
+        await linkFirebaseAccount(legacy.token);
+        onSuccess(legacy.user, legacy.plan);
+      } else {
+        if (password !== confirmPassword) throw new Error("Mật khẩu xác nhận không khớp.");
+        const normalizedEmail = email.trim().toLowerCase();
+        const credential = await createUserWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+        const legacy = await registerUser({
           username: username.trim(),
-          email: email.trim(),
+          email: normalizedEmail,
           password,
           display_name: displayName.trim() || username.trim(),
         });
-        onSuccess(res.user, res.plan);
+        await credential.user.getIdToken(true);
+        await linkFirebaseAccount(legacy.token);
+        onSuccess(legacy.user, legacy.plan);
       }
     } catch (err) {
       const e2 = err as Error & { payload?: { suggestions?: string[] } };
       if (e2.payload?.suggestions?.length) {
         setUsernameStatus({ available: false, suggestions: e2.payload.suggestions });
       }
-      setError(e2.message);
+      setError(e2.message || "Không thể xác thực. Vui lòng thử lại.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setError(null);
+    setBusy(true);
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(firebaseAuth, provider);
+      try {
+        const { fetchMe } = await import("../api");
+        const me = await fetchMe();
+        onSuccess(me.user, me.plan);
+      } catch {
+        setGoogleNeedsLink(true);
+        setMode("login");
+        setError("Google đã đăng nhập thành công nhưng chưa liên kết với tài khoản AuraSonic cũ. Hãy nhập username/email và mật khẩu cũ bên dưới để xác minh quyền sở hữu.");
+      }
+    } catch (err) {
+      setError((err as Error).message || "Đăng nhập Google thất bại.");
     } finally {
       setBusy(false);
     }
@@ -157,7 +208,7 @@ export function AuthScreen(props: {
             <div className="flex gap-2 p-1 rounded-xl bg-[#0b0c10] border border-white/10 mb-6">
               <button
                 type="button"
-                onClick={() => { setMode("login"); setError(null); }}
+                onClick={() => { setMode("login"); setGoogleNeedsLink(false); setError(null); }}
                 className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
                   mode === "login" ? "bg-[#ff5b7a] text-white" : "text-[#aaacb9] hover:text-white"
                 }`}
@@ -166,7 +217,7 @@ export function AuthScreen(props: {
               </button>
               <button
                 type="button"
-                onClick={() => { setMode("register"); setError(null); }}
+                onClick={() => { setMode("register"); setGoogleNeedsLink(false); setError(null); }}
                 className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
                   mode === "register" ? "bg-[#ff5b7a] text-white" : "text-[#aaacb9] hover:text-white"
                 }`}
@@ -175,8 +226,21 @@ export function AuthScreen(props: {
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              disabled={busy}
+              className="w-full mb-4 py-2.5 rounded-xl border border-white/15 bg-white/5 text-white text-sm font-semibold hover:bg-white/10 disabled:opacity-50"
+            >
+              G  Tiếp tục với Google
+            </button>
+            {googleNeedsLink && (
+              <div className="mb-4 rounded-lg border border-[#f5b942]/40 bg-[#f5b942]/10 px-3.5 py-2.5 text-xs text-[#f7d58b]">
+                Tài khoản Google chưa liên kết. Đăng nhập bằng thông tin tài khoản AuraSonic cũ để ghép tài khoản an toàn.
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === "login" ? (
+              {mode === "login" || googleNeedsLink ? (
                 <div>
                   <label className="block text-xs text-[#aaacb9] mb-1.5">Username / Email</label>
                   <input
