@@ -1,0 +1,211 @@
+export type LangCode = "vi" | "en" | "ja" | "ko" | "zh";
+
+export const LANGUAGES: { code: LangCode; label: string; flag: string; speechLang: string }[] = [
+  { code: "vi", label: "Tiếng Việt", flag: "VN", speechLang: "vi-VN" },
+  { code: "en", label: "English", flag: "EN", speechLang: "en-US" },
+  { code: "ja", label: "日本語", flag: "JP", speechLang: "ja-JP" },
+  { code: "ko", label: "한국어", flag: "KR", speechLang: "ko-KR" },
+  { code: "zh", label: "中文", flag: "CN", speechLang: "zh-CN" },
+];
+
+const DICT: Record<LangCode, Record<string, string>> = {
+  vi: {
+    brand: "AuraSonic Studio AI",
+    subtitle: "Âm nhạc • Ca sĩ AI • Video Auto-Merger",
+    ownerBadge: "Chủ dự án: rogerchen",
+    tabDaw: "DAW Roll",
+    tabSuno: "Ca sĩ AI (Suno)",
+    tabVideo: "AI Video & Merger",
+    tabAi: "AI Composer",
+    tabTranscribe: "Audio → MIDI",
+    tabApi: "API.box & Auto",
+    tabExport: "Xuất & Dự án",
+    tabAdmin: "Admin",
+    saveProject: "Lưu dự án",
+    saving: "Đang lưu...",
+    play: "Phát nhạc",
+    pause: "Tạm dừng",
+    exportBtn: "Xuất File",
+    loginTitle: "Đăng nhập",
+    registerTitle: "Đăng ký (+500 Tokens)",
+    heroTitle: "Sáng tác nhạc, Ca sĩ AI & Ghép Video Sóng Nhạc Tự Động.",
+    heroDesc:
+      "Nền tảng sản xuất âm nhạc chuyên nghiệp AuraSonic Studio AI: Piano Roll DAW, Suno AI Vocal Publisher (Web Audio + Web Speech), AI Video Visualizer Auto-Merger (.WebM/.MP4) & SaaS Token Ledger.",
+    sunoTitle: "Suno AI Vocal Publisher",
+    importFromRoll: "Lấy bản phối từ Piano Roll",
+    syncPreviewBtn: "Nghe thử Web Audio + Web Speech đồng bộ nhịp",
+    stopSyncPreview: "Dừng nghe thử đồng bộ",
+    downloadMp3: "Tải MP3 thật",
+    downloadWav: "Tải WAV thật",
+    videoTitle: "AI Video & Auto-Merger Studio",
+    addSegment: "Thêm phân đoạn",
+    previewMerged: "Xem trước toàn bộ Video",
+    stopPreview: "Dừng xem trước",
+    exportMergedVideo: "Gộp & Xuất Video (.WebM / .MP4)",
+    recordingVideo: "Đang quay & gộp phân đoạn...",
+  },
+  en: {
+    brand: "AuraSonic Studio AI",
+    subtitle: "Music DAW • AI Vocal • Video Auto-Merger",
+    ownerBadge: "Owner: rogerchen",
+    tabDaw: "DAW Roll",
+    tabSuno: "AI Vocal (Suno)",
+    tabVideo: "AI Video & Merger",
+    tabAi: "AI Composer",
+    tabTranscribe: "Audio → MIDI",
+    tabApi: "API.box & Auto",
+    tabExport: "Export & Projects",
+    tabAdmin: "Admin",
+    saveProject: "Save Project",
+    saving: "Saving...",
+    play: "Play",
+    pause: "Pause",
+    exportBtn: "Export",
+    loginTitle: "Sign In",
+    registerTitle: "Register (+500 Tokens)",
+    heroTitle: "Produce Music, AI Vocals & Beat-Synced Visualizer Videos.",
+    heroDesc:
+      "AuraSonic Studio AI production suite: Interactive Piano Roll DAW, Suno AI Vocal Publisher (Web Audio + Web Speech), AI Video Auto-Merger (.WebM/.MP4) & SaaS Token Ledger.",
+    sunoTitle: "Suno AI Vocal Publisher",
+    importFromRoll: "Import Arrangement from Piano Roll",
+    syncPreviewBtn: "Beat-Synced Web Audio + Web Speech Preview",
+    stopSyncPreview: "Stop Synced Preview",
+    downloadMp3: "Download Real MP3",
+    downloadWav: "Download Real WAV",
+    videoTitle: "AI Video & Auto-Merger Studio",
+    addSegment: "Add Segment",
+    previewMerged: "Preview Merged Timeline",
+    stopPreview: "Stop Preview",
+    exportMergedVideo: "Merge & Export Video (.WebM / .MP4)",
+    recordingVideo: "Recording & Merging Segments...",
+  },
+  ja: {
+    brand: "AuraSonic Studio AI",
+    subtitle: "音楽制作 • AIボーカル • 動画自動結合",
+    ownerBadge: "オーナー: rogerchen",
+    tabDaw: "DAWロール",
+    tabSuno: "AI歌手 (Suno)",
+    tabVideo: "AI動画 & 結合",
+    tabAi: "AI作曲",
+    tabTranscribe: "音声 → MIDI",
+    tabApi: "API.box自動化",
+    tabExport: "書き出し & 履歴",
+    tabAdmin: "管理",
+    saveProject: "保存",
+    saving: "保存中...",
+    play: "再生",
+    pause: "一時停止",
+    exportBtn: "書き出し",
+    loginTitle: "ログイン",
+    registerTitle: "新規登録 (+500 Tokens)",
+    heroTitle: "音楽制作、AIボーカル、ビート連動ビジュアライザー動画。",
+    heroDesc:
+      "AuraSonic Studio AI: ピアノロールDAW、Suno風AIボーカルパブリッシャー（Web Audio + Web Speech）、AI動画自動結合（.WebM/.MP4）＆トークン台帳。",
+    sunoTitle: "Suno AI ボーカルスタジオ",
+    importFromRoll: "ピアノロールの編曲を取り込む",
+    syncPreviewBtn: "Web Audio + Web Speech リズム同期プレビュー",
+    stopSyncPreview: "同期プレビュー停止",
+    downloadMp3: "MP3ダウンロード",
+    downloadWav: "WAVダウンロード",
+    videoTitle: "AI動画 & 自動結合スタジオ",
+    addSegment: "セグメント追加",
+    previewMerged: "結合プレビュー再生",
+    stopPreview: "プレビュー停止",
+    exportMergedVideo: "結合して書き出し (.WebM / .MP4)",
+    recordingVideo: "録画・自動結合中...",
+  },
+  ko: {
+    brand: "AuraSonic Studio AI",
+    subtitle: "음악 DAW • AI 보컬 • 비디오 자동 병합",
+    ownerBadge: "소유자: rogerchen",
+    tabDaw: "DAW 롤",
+    tabSuno: "AI 보컬 (Suno)",
+    tabVideo: "AI 비디오 병합",
+    tabAi: "AI 작곡",
+    tabTranscribe: "오디오 → MIDI",
+    tabApi: "API.box 자동화",
+    tabExport: "내보내기 & 프로젝트",
+    tabAdmin: "관리자",
+    saveProject: "프로젝트 저장",
+    saving: "저장 중...",
+    play: "재생",
+    pause: "일시정지",
+    exportBtn: "내보내기",
+    loginTitle: "로그인",
+    registerTitle: "회원가입 (+500 Tokens)",
+    heroTitle: "AI 음악 제작, AI 보컬 & 비트 연동 비주얼라이저 비디오.",
+    heroDesc:
+      "AuraSonic Studio AI 통합 스튜디오: 피아노 롤 DAW, Suno AI 보컬 퍼블리셔(Web Audio + Web Speech), AI 비디오 자동 병합(.WebM/.MP4) 및 토큰 원장.",
+    sunoTitle: "Suno AI 보컬 퍼블리셔",
+    importFromRoll: "피아노 롤 편곡 가져오기",
+    syncPreviewBtn: "Web Audio + Web Speech 리듬 동기화 미리듣기",
+    stopSyncPreview: "미리듣기 중지",
+    downloadMp3: "실제 MP3 다운로드",
+    downloadWav: "실제 WAV 다운로드",
+    videoTitle: "AI 비디오 & 자동 병합 스튜디오",
+    addSegment: "세그먼트 추가",
+    previewMerged: "전체 병합 미리보기",
+    stopPreview: "미리보기 중지",
+    exportMergedVideo: "병합 및 내보내기 (.WebM / .MP4)",
+    recordingVideo: "녹화 및 병합 중...",
+  },
+  zh: {
+    brand: "AuraSonic Studio AI",
+    subtitle: "音乐DAW • AI歌手 • 视频自动合成",
+    ownerBadge: "项目主: rogerchen",
+    tabDaw: "DAW 钢琴卷帘",
+    tabSuno: "AI 歌手 (Suno)",
+    tabVideo: "AI 视频自动合成",
+    tabAi: "AI 编曲",
+    tabTranscribe: "音频 → MIDI",
+    tabApi: "API.box 自动化",
+    tabExport: "导出与项目",
+    tabAdmin: "管理后台",
+    saveProject: "保存项目",
+    saving: "保存中...",
+    play: "播放",
+    pause: "暂停",
+    exportBtn: "导出文件",
+    loginTitle: "登录",
+    registerTitle: "注册 (+500 Tokens)",
+    heroTitle: "专业 AI 音乐创作、AI 歌手与节拍律动视频自动合成。",
+    heroDesc:
+      "AuraSonic Studio AI 全能工作室：交互式钢琴卷帘 DAW、Suno AI 歌手发布器（Web Audio + Web Speech）、AI 视频分段自动拼接导出（.WebM/.MP4）与 SaaS 积分账本。",
+    sunoTitle: "Suno AI 歌手发布工作室",
+    importFromRoll: "从钢琴卷帘导入编曲",
+    syncPreviewBtn: "Web Audio + Web Speech 节拍同步试听",
+    stopSyncPreview: "停止同步试听",
+    downloadMp3: "下载 MP3 文件",
+    downloadWav: "下载 WAV 文件",
+    videoTitle: "AI 视频可视化与自动拼接工作室",
+    addSegment: "添加视频片段",
+    previewMerged: "预览完整拼接视频",
+    stopPreview: "停止预览",
+    exportMergedVideo: "自动拼接并导出 (.WebM / .MP4)",
+    recordingVideo: "正在实时录制并拼接...",
+  },
+};
+
+export function tr(lang: LangCode, key: string): string {
+  return DICT[lang]?.[key] ?? DICT.vi[key] ?? key;
+}
+
+export function getSavedLang(): LangCode {
+  try {
+    const val = localStorage.getItem("aurasonic_lang");
+    if (val === "vi" || val === "en" || val === "ja" || val === "ko" || val === "zh") {
+      return val;
+    }
+  } catch {
+    // ignore
+  }
+  return "vi";
+}
+
+export function saveLang(lang: LangCode) {
+  try {
+    localStorage.setItem("aurasonic_lang", lang);
+  } catch {
+    // ignore
+  }
+}

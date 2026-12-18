@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0b0c10;
+  --color-surface: #121319;
+  --color-surface-2: #181922;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+  --color-content: #edecf0;
+  --color-muted: #aaacb9;
+  --color-faint: #676a78;
+  --color-accent: #ff5b7a;
+  --color-accent-2: #ff8a5c;
+  --color-ok: #4ad295;
+  --color-warn: #f5b942;
+  --color-cyan: #38bdf8;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Hanken Grotesk", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html, body {
+    font-family: var(--font-sans);
+    background:
+      radial-gradient(960px 540px at 90% -10%, rgba(255, 91, 122, 0.11), transparent 60%),
+      radial-gradient(800px 500px at 10% 110%, rgba(74, 210, 149, 0.07), transparent 60%),
+      #0b0c10;
+    color: var(--color-content);
+    min-height: 100vh;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0e0f15;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.25);
+  }
+}
+
+.studio-card {
+  background: rgba(18, 19, 25, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  backdrop-filter: blur(12px);
+}
