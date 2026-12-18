@@ -911,6 +911,7 @@ export function App() {
               {/* Center Piano Roll Canvas */}
               <div className="lg:col-span-9 studio-card p-3.5">
                 <PianoRollEditor
+                  audio={audio}
                   notes={notes}
                   onChangeNotes={updateNotesWithHistory}
                   activeInstrument={activeInstrument}
