@@ -153,6 +153,7 @@ export function SunoStudioPanel(props: {
           custom_mode: customMode,
           instrumental,
           vocal_gender: vocalGender,
+          vocal_language: singLang,
           model_version: modelVer,
           duration_s: durationS,
           weirdness,
