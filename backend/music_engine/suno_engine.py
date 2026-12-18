@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 import os
-import re
-import tempfile
-import wave
 from typing import Any
 
 import httpx
-import numpy as np
 
 from backend.music_engine.ai_assistant import generate_ai_composition
+from backend.music_engine.ace_step_provider import AceStepError, generate_ace_step_song
 from backend.music_engine.audio_dsp import (
     SAMPLE_RATE,
     apply_mastering_chain,
-    decode_audio_bytes,
     encode_wav_bytes,
     synthesize_notes_to_stereo,
 )
@@ -177,120 +172,6 @@ async def generate_lyrics(
     }
 
 
-def _strip_meta_tags(lyrics: str) -> list[tuple[str, str]]:
-    """Split lyrics into `(section_tag, singable_text)` segments."""
-    sections: list[tuple[str, str]] = []
-    cur_tag = "Verse"
-    buf: list[str] = []
-    for raw_line in lyrics.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        m = re.match(r"^\[([^\]]+)\]$", line)
-        if m:
-            if buf:
-                sections.append((cur_tag, " ".join(buf)))
-                buf = []
-            cur_tag = m.group(1)
-        elif line.startswith("(") and line.endswith(")"):
-            continue
-        else:
-            buf.append(line)
-    if buf:
-        sections.append((cur_tag, " ".join(buf)))
-    return sections
-
-
-async def _synthesize_vocal_pcm(
-    lyrics: str,
-    vocal_gender: str,
-    target_duration_s: float,
-    sr: int = SAMPLE_RATE,
-) -> tuple[np.ndarray, list[dict[str, Any]]]:
-    """Generate a vocal track + timestamped lyric lines via Edge-TTS or formant fallback."""
-    sections = _strip_meta_tags(lyrics)
-    if not sections:
-        return np.zeros((int(target_duration_s * sr), 2), dtype=np.float32), []
-
-    timestamps: list[dict[str, Any]] = []
-    full_text = ". ".join(txt for _, txt in sections)
-    has_vi = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", full_text.lower()))
-    has_ja = bool(re.search(r"[\u3040-\u30ff]", full_text))
-    has_ko = bool(re.search(r"[\uac00-\ud7af]", full_text))
-    has_zh = bool(re.search(r"[\u4e00-\u9fff]", full_text)) and not has_ja
-
-    if has_vi:
-        voice = "vi-VN-NamMinhNeural" if vocal_gender == "male" else "vi-VN-HoaiMyNeural"
-    elif has_ja:
-        voice = "ja-JP-KeitaNeural" if vocal_gender == "male" else "ja-JP-NanamiNeural"
-    elif has_ko:
-        voice = "ko-KR-InJoonNeural" if vocal_gender == "male" else "ko-KR-SunHiNeural"
-    elif has_zh:
-        voice = "zh-CN-YunxiNeural" if vocal_gender == "male" else "zh-CN-XiaoxiaoNeural"
-    else:
-        voice = "en-US-GuyNeural" if vocal_gender == "male" else "en-US-JennyNeural"
-
-    vocal_mono: np.ndarray | None = None
-    try:
-        import edge_tts
-
-        communicate = edge_tts.Communicate(full_text[:900], voice, rate="-6%", pitch="+2Hz")
-        mp3_bytes = bytearray()
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                mp3_bytes.extend(chunk["data"])
-        if len(mp3_bytes) > 512:
-            decoded, _ = decode_audio_bytes(bytes(mp3_bytes), target_sr=sr, mono=True)
-            vocal_mono = decoded
-    except Exception:
-        vocal_mono = None
-
-    total_n = max(sr, int(target_duration_s * sr))
-    out = np.zeros((total_n, 2), dtype=np.float32)
-
-    if vocal_mono is not None and len(vocal_mono) > 0:
-        # Leave 2s intro, place vocal nicely within song bounds
-        start_idx = min(total_n - 1, int(2.0 * sr))
-        usable = min(len(vocal_mono), total_n - start_idx)
-        seg = vocal_mono[:usable] * 0.85
-        # Add subtle stereo chorus/echo feel to vocal
-        delay = int(0.022 * sr)
-        out[start_idx : start_idx + usable, 0] += seg
-        if start_idx + delay + usable <= total_n:
-            out[start_idx + delay : start_idx + delay + usable, 1] += seg * 0.9
-        else:
-            out[start_idx : start_idx + usable, 1] += seg
-
-        # Build aligned lyric timestamps
-        span = max(4.0, (usable / sr))
-        per_sec = span / max(1, len(sections))
-        for idx, (tag, text) in enumerate(sections):
-            t0 = round(2.0 + idx * per_sec, 2)
-            t1 = round(min(target_duration_s, t0 + per_sec), 2)
-            timestamps.append({"section": tag, "text": text, "start": t0, "end": t1})
-    else:
-        # Pure DSP Formant Choir Fallback (works 100% offline/serverless)
-        span = max(4.0, target_duration_s - 3.0)
-        per_sec = span / max(1, len(sections))
-        base_f = 220.0 if vocal_gender == "male" else 340.0
-        for idx, (tag, text) in enumerate(sections):
-            t0 = 2.0 + idx * per_sec
-            t1 = min(target_duration_s - 0.5, t0 + per_sec * 0.88)
-            timestamps.append({"section": tag, "text": text, "start": round(t0, 2), "end": round(t1, 2)})
-            s_i = int(t0 * sr)
-            e_i = min(total_n, int(t1 * sr))
-            if e_i > s_i:
-                tt = np.arange(e_i - s_i, dtype=np.float32) / sr
-                f_curve = base_f * (1.0 + 0.08 * np.sin(2.0 * np.pi * 0.5 * tt) + 0.005 * np.sin(2.0 * np.pi * 5.3 * tt))
-                ph = 2.0 * np.pi * np.cumsum(f_curve) / sr
-                vowel = (0.55 * np.sin(ph) + 0.28 * np.sin(2 * ph) + 0.14 * np.sin(3 * ph)) * 0.16
-                env = np.sin(np.pi * tt / max(0.1, tt[-1])) ** 0.5
-                out[s_i:e_i, 0] += vowel * env
-                out[s_i:e_i, 1] += vowel * env
-
-    return out, timestamps
-
-
 async def _try_apibox_upstream(
     *,
     api_box_key: str | None,
@@ -325,7 +206,8 @@ async def generate_suno_song(
     custom_mode: bool = False,
     instrumental: bool = False,
     vocal_gender: str = "female",
-    model_version: str = "suno-v5",
+    vocal_language: str = "vi",
+    model_version: str = "ace-step-1.5",
     duration_s: int = 32,
     weirdness: float = 0.35,
     style_influence: float = 0.75,
@@ -334,38 +216,53 @@ async def generate_suno_song(
     api_box_url: str = "https://api.box/v1",
 ) -> dict[str, Any]:
     """Generate a full Suno-style song: lyrics + instrumental MIDI + vocal mix + WAV + cover art."""
+    # Do not silently call paid third-party music APIs. ACE-Step is the configured open model.
     cloud_res = None
-    if api_box_key:
-        cloud_res = await _try_apibox_upstream(
-            api_box_key=api_box_key,
-            base_url=api_box_url,
-            endpoint="/music/generate",
-            payload={
-                "prompt": prompt,
-                "title": title,
-                "tags": style,
-                "lyrics": lyrics,
-                "make_instrumental": instrumental,
-                "model": model_version,
-            },
-        )
 
     style_prompt = f"{style} {prompt}".strip()
-    if not custom_mode or not lyrics.strip():
-        if not instrumental:
-            lyr_res = await generate_lyrics(
-                prompt or style or "Đêm nhạc cảm xúc",
-                style=style or "Modern Pop",
-                gemini_api_key=gemini_api_key,
-            )
-            resolved_lyrics = lyrics.strip() or lyr_res["lyrics"]
-            resolved_title = title.strip() or lyr_res["title"]
-        else:
-            resolved_lyrics = ""
-            resolved_title = title.strip() or (prompt[:36].title() or "Instrumental Track")
-    else:
-        resolved_lyrics = lyrics.strip()
-        resolved_title = title.strip() or "Custom Song"
+    # Leave lyrics empty when the user supplies only a prompt. ACE-Step's built-in
+    # sample mode generates lyrics and vocals without calling a paid Gemini API.
+    resolved_lyrics = lyrics.strip() if not instrumental else ""
+    resolved_title = title.strip() or (prompt[:36].title() or ("Instrumental Track" if instrumental else "AI Song"))
+
+    # Route real song generation to ACE-Step 1.5. Never fake a singer with TTS/formants.
+    ace_step_url = os.environ.get("ACESTEP_API_URL", "").strip()
+    if not instrumental and not ace_step_url:
+        raise AceStepError(
+            "Chưa cấu hình ACESTEP_API_URL cho ACE-Step 1.5. "
+            "Tính năng ca sĩ AI tạm dừng thay vì phát âm thanh đọc lời giả lập."
+        )
+    if ace_step_url:
+        ace = await generate_ace_step_song(
+            prompt=style_prompt,
+            lyrics=resolved_lyrics,
+            instrumental=instrumental,
+            vocal_gender=vocal_gender,
+            vocal_language=vocal_language,
+            duration_s=duration_s,
+            title=resolved_title,
+        )
+        audio_b64 = base64.b64encode(ace["audio_bytes"]).decode("ascii")
+        meta_style = style or "ACE-Step 1.5 AI Music"
+        return {
+            "title": resolved_title,
+            "style": meta_style,
+            "lyrics": "" if instrumental else (ace.get("lyrics") or resolved_lyrics),
+            "vocal_gender": "instrumental" if instrumental else vocal_gender,
+            "model_version": "ACE-Step 1.5",
+            "bpm": ace["bpm"],
+            "beats_per_bar": 4,
+            "musical_key": ace["musical_key"],
+            "scale_type": "major",
+            "duration_s": round(ace["duration_s"], 2),
+            "instruments": [],
+            "notes": [],
+            "timestamps": [],
+            "audio_b64": audio_b64,
+            "cover_svg": _generate_cover_svg(resolved_title, meta_style, prompt),
+            "cloud_proxy": {"provider": "ACE-Step 1.5", "task_id": ace["task_id"]},
+            "settings": {"weirdness": weirdness, "style_influence": style_influence},
+        }
 
     # Map duration_s cleanly to bars based on inferred BPM
     approx_bars = max(8, min(48, round(duration_s / 2.0)))
@@ -382,19 +279,9 @@ async def generate_suno_song(
     # Synthesize instrumental bed
     inst_stereo = synthesize_notes_to_stereo(notes, sr=SAMPLE_RATE)
     timestamps: list[dict[str, Any]] = []
-
-    if not instrumental and resolved_lyrics:
-        vocal_stereo, timestamps = await _synthesize_vocal_pcm(
-            resolved_lyrics,
-            vocal_gender=vocal_gender,
-            target_duration_s=len(inst_stereo) / SAMPLE_RATE,
-            sr=SAMPLE_RATE,
-        )
-        n_min = min(len(inst_stereo), len(vocal_stereo))
-        # Duck instrumental slightly under vocal
-        blended = inst_stereo[:n_min] * 0.72 + vocal_stereo[:n_min] * 1.05
-    else:
-        blended = inst_stereo
+    if not instrumental:
+        raise AceStepError("Không có bộ máy ca hát AI khả dụng; từ chối tạo vocal giả bằng TTS hoặc DSP.")
+    blended = inst_stereo
 
     mastered = apply_mastering_chain(
         blended,

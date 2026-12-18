@@ -10,6 +10,13 @@ import secrets
 import sqlite3
 import threading
 import uuid
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:  # SQLite-only local environments may omit the PostgreSQL driver
+    psycopg = None
+    dict_row = None
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -87,8 +94,52 @@ def _hash_token(token: str) -> str:
     return hmac.new(SESSION_SECRET, token.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+class _PostgresConnection:
+    """Small DB-API compatibility layer for the existing qmark-based SQL code."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql: str, params=()):
+        # Existing application queries use SQLite's qmark placeholders.
+        return self._conn.execute(sql.replace("?", "%s"), params or ())
+
+    def executescript(self, script: str):
+        # The schema script contains ordinary DDL statements separated by semicolons.
+        for statement in script.split(";"):
+            statement = statement.strip()
+            if statement:
+                self._conn.execute(statement)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
 @contextmanager
 def get_conn():
+    database_url = (os.environ.get("MUSCRIPTOR_POSTGRES_URL") or os.environ.get("DATABASE_URL", "")).strip()
+    backend = os.environ.get("MUSCRIPTOR_DATABASE_BACKEND", "postgres").strip().lower()
+    if database_url and backend == "postgres":
+        if psycopg is None:
+            raise RuntimeError("DATABASE_URL is set but psycopg is not installed")
+        # Supabase Transaction Pooler: disable prepared statements for port 6543.
+        raw = psycopg.connect(
+            database_url,
+            row_factory=dict_row,
+            prepare_threshold=None,
+            connect_timeout=10,
+        )
+        conn = _PostgresConnection(raw)
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
+
+    # Keep SQLite for local development and isolated unit tests.
     db_path = _resolve_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=15.0)
@@ -109,6 +160,7 @@ def init_db() -> None:
                 id TEXT PRIMARY KEY,
                 username TEXT UNIQUE NOT NULL,
                 email TEXT UNIQUE NOT NULL,
+                firebase_uid TEXT UNIQUE,
                 display_name TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 plan_id TEXT NOT NULL DEFAULT 'free',
@@ -244,7 +296,19 @@ def init_db() -> None:
         )
 
         # Safe column migration if upgrading existing local DB
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if isinstance(conn, _PostgresConnection):
+            cols = {
+                r["column_name"]
+                for r in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'users'"
+                ).fetchall()
+            }
+        else:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "firebase_uid" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN firebase_uid TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid ON users(firebase_uid)")
         if "is_admin" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
         if "unlimited_tokens" not in cols:
@@ -265,7 +329,7 @@ def init_db() -> None:
         conn.commit()
 
 
-def _user_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+def _user_dict(row: Any | None) -> dict[str, Any] | None:
     if row is None:
         return None
     d = dict(row)
@@ -392,6 +456,40 @@ def create_session(user_id: str, days: int = 14) -> str:
         )
         conn.commit()
     return raw_token
+
+
+
+def get_user_by_firebase_uid(firebase_uid: str) -> dict[str, Any] | None:
+    uid = firebase_uid.strip()
+    if not uid:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE firebase_uid = ?", (uid,)).fetchone()
+    return _user_dict(row)
+
+
+def link_firebase_uid(user_id: str, firebase_uid: str, firebase_email: str) -> dict[str, Any]:
+    """Link a verified Firebase identity to an existing account without changing wallet/plan/admin fields."""
+    uid = firebase_uid.strip()
+    mail = firebase_email.strip().lower()
+    if not uid or not mail:
+        raise ValueError("Firebase UID and email are required")
+    with _WRITE_LOCK, get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            raise ValueError("User not found")
+        if (row["email"] or "").strip().lower() != mail:
+            raise ValueError("Firebase email does not match the existing account email")
+        owner = conn.execute("SELECT id FROM users WHERE firebase_uid = ?", (uid,)).fetchone()
+        if owner is not None and owner["id"] != user_id:
+            raise ValueError("This Firebase account is already linked to another user")
+        existing_uid = row["firebase_uid"]
+        if existing_uid and existing_uid != uid:
+            raise ValueError("This user is already linked to a different Firebase account")
+        conn.execute("UPDATE users SET firebase_uid = ? WHERE id = ?", (uid, user_id))
+        conn.commit()
+        linked = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return _user_dict(linked)  # type: ignore[return-value]
 
 
 def get_user_by_session(raw_token: str | None) -> dict[str, Any] | None:
@@ -589,6 +687,45 @@ def deduct_tokens(
             "balance_after": after,
             "admin_free": False,
         }
+
+
+
+def refund_tokens(
+    user_id: str,
+    amount: int,
+    description: str,
+    workload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Refund a previously charged generation when the upstream provider fails."""
+    amount = max(0, int(amount))
+    now = _utc_iso()
+    with _WRITE_LOCK, get_conn() as conn:
+        row = conn.execute("SELECT tokens_balance FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            raise ValueError("User not found")
+        before = int(row["tokens_balance"])
+        after = before + amount
+        conn.execute("UPDATE users SET tokens_balance = ? WHERE id = ?", (after, user_id))
+        conn.execute(
+            """
+            INSERT INTO token_transactions (
+                id, user_id, action_type, description, workload_json,
+                tokens_delta, balance_before, balance_after, project_id, created_at
+            ) VALUES (?, ?, 'refund', ?, ?, ?, ?, ?, NULL, ?)
+            """,
+            (
+                str(uuid.uuid4()),
+                user_id,
+                description,
+                json.dumps(workload or {}, ensure_ascii=False),
+                amount,
+                before,
+                after,
+                now,
+            ),
+        )
+        conn.commit()
+    return {"tokens_refunded": amount, "balance_after": after}
 
 
 def subscribe_plan(user_id: str, plan_id: str) -> dict[str, Any]:

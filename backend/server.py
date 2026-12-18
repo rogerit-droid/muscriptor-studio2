@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import database as db
+from backend.firebase_auth import verify_firebase_id_token
 from backend.music_engine.ai_assistant import (
     GENRE_PRESETS,
     analyze_and_advise,
@@ -59,7 +60,11 @@ from backend.music_engine.mt3_vocab import (
     INSTRUMENT_LABELS,
     MT3_INSTRUMENT_GM_PROGRAM,
 )
+from backend.music_engine.free_quota import FreeQuotaExceeded, reserve_free_generation, release_free_generation
+from backend.music_engine.music_job_store import claim_music_job_finalization, create_music_job, get_music_job, update_music_job
+from backend.music_engine.ace_step_provider import poll_ace_step_task, submit_ace_step_task
 from backend.music_engine.suno_engine import (
+    _generate_cover_svg,
     _try_apibox_upstream,
     generate_lyrics,
     generate_suno_song,
@@ -93,6 +98,10 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     identifier: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=1, max_length=128)
+
+
+class FirebaseLinkRequest(BaseModel):
+    id_token: str = Field(min_length=100, max_length=16384)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -206,6 +215,7 @@ class SunoGenerateRequest(BaseModel):
     custom_mode: bool = False
     instrumental: bool = False
     vocal_gender: str = "female"
+    vocal_language: str = "vi"
     model_version: str = "suno-v5"
     duration_s: int = Field(default=32, ge=12, le=180)
     weirdness: float = Field(default=0.35, ge=0.0, le=1.0)
@@ -281,6 +291,7 @@ class SongDownloadRequest(BaseModel):
     audio_b64: str
     title: str = "AuraSonic Song"
     format: str = "wav"  # wav | mp3
+    source_format: str = "wav"
 
 
 # ---- Auth Dependencies ------------------------------------------------------
@@ -309,11 +320,22 @@ async def get_current_user(
             return user
 
     token = _extract_token(authorization, request)
+    # Firebase ID tokens are JWTs. Resolve them only through an existing
+    # firebase_uid link; never create or elevate an account from token claims.
+    if token and token.startswith("eyJ"):
+        try:
+            decoded = verify_firebase_id_token(token)
+            firebase_user = db.get_user_by_firebase_uid(str(decoded.get("uid", "")))
+            if firebase_user is not None:
+                return firebase_user
+        except Exception:
+            pass
+
     user = db.get_user_by_session(token)
     if user is None:
         raise HTTPException(
             status_code=401,
-            detail="Vui lòng đăng nhập hoặc cung cấp X-API-Key hợp lệ.",
+            detail="Vui lòng đăng nhập hoặc cung cấp Firebase ID Token/API Key hợp lệ.",
         )
     return user
 
@@ -473,6 +495,31 @@ def create_app() -> FastAPI:
         return {
             "user": user,
             "plan": get_plan(user["plan_id"]).__dict__,
+        }
+
+    @app.post("/api/auth/link-firebase")
+    async def link_firebase_account(
+        body: FirebaseLinkRequest,
+        legacy_user: dict[str, Any] = Depends(get_current_user),
+    ):
+        """Link Firebase only after a valid legacy session proves account ownership."""
+        try:
+            decoded = verify_firebase_id_token(body.id_token)
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Firebase ID Token không hợp lệ hoặc đã hết hạn.") from exc
+
+        firebase_email = str(decoded.get("email", "")).strip().lower()
+        firebase_uid = str(decoded.get("uid", "")).strip()
+        if not firebase_uid or not firebase_email:
+            raise HTTPException(status_code=400, detail="Firebase account must include UID and email.")
+        try:
+            linked_user = db.link_firebase_uid(legacy_user["id"], firebase_uid, firebase_email)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "user": linked_user,
+            "plan": get_plan(linked_user["plan_id"]).__dict__,
+            "linked": True,
         }
 
     @app.post("/api/auth/change-password")
@@ -672,10 +719,17 @@ def create_app() -> FastAPI:
         return {**res, "token_charge": charge}
 
     @app.post("/api/v1/music/generate")
+    @app.post("/api/v1/music/song")
+    @app.post("/api/v1/music/instrumental")
     async def api_suno_generate(
         body: SunoGenerateRequest,
+        request: Request,
         user: dict[str, Any] = Depends(get_current_user),
     ):
+        if request.url.path.endswith("/instrumental") and not body.instrumental:
+            raise HTTPException(status_code=422, detail="Endpoint nhạc không lời yêu cầu instrumental=true.")
+        if request.url.path.endswith("/song") and body.instrumental:
+            raise HTTPException(status_code=422, detail="Endpoint ca khúc yêu cầu instrumental=false.")
         t0 = time.monotonic()
         sys_cfg = db.get_system_settings()
         style_full = body.style
@@ -687,33 +741,111 @@ def create_app() -> FastAPI:
                 style_full = f"{p0['style']} {style_full}".strip()
                 vocal_gender = p0["vocal_gender"]
 
-        charge = _charge_tokens_or_402(
-            user,
-            "suno_generate",
-            {
-                "duration_s": body.duration_s,
-                "instrumental": body.instrumental,
-                "model_version": body.model_version,
-            },
-            f"Tạo bài hát Suno ({body.model_version}, {body.duration_s}s)",
-        )
+        try:
+            quota = reserve_free_generation(user["id"])
+        except FreeQuotaExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "message": str(exc),
+                    "used": exc.used,
+                    "daily_limit": exc.limit,
+                    "remaining": 0,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Không thể kiểm tra quota miễn phí trên Firestore. Tạm dừng tạo nhạc để tránh vượt hạn mức.",
+            ) from exc
 
-        song_data = await generate_suno_song(
-            prompt=body.prompt,
-            title=body.title,
-            style=style_full,
-            lyrics=body.lyrics,
-            custom_mode=body.custom_mode,
-            instrumental=body.instrumental,
-            vocal_gender=vocal_gender,
-            model_version=body.model_version,
-            duration_s=body.duration_s,
-            weirdness=body.weirdness,
-            style_influence=body.style_influence,
-            gemini_api_key=sys_cfg.get("GEMINI_API_KEY"),
-            api_box_key=sys_cfg.get("API_BOX_KEY") if body.use_cloud_apibox else None,
-            api_box_url=sys_cfg.get("API_BOX_URL", "https://api.box/v1"),
-        )
+        # The agreed free tier is quota-limited; do not deduct paid app tokens.
+        charge = {
+            "tokens_cost": 0,
+            "balance_after": user.get("tokens_balance", 0),
+            "free_quota": True,
+        }
+
+        # New UI endpoints are asynchronous: the provider owns the shared queue,
+        # and Vercel only submits/polls short requests rather than holding one function open.
+        if request.url.path.endswith("/song") or request.url.path.endswith("/instrumental"):
+            try:
+                provider_task = await submit_ace_step_task(
+                    prompt=f"{style_full} {body.prompt}".strip(),
+                    lyrics=body.lyrics,
+                    instrumental=body.instrumental,
+                    vocal_gender=vocal_gender,
+                    vocal_language=body.vocal_language,
+                    duration_s=body.duration_s,
+                )
+                job_id = create_music_job(
+                    user["id"],
+                    provider_task,
+                    {
+                        "prompt": body.prompt,
+                        "title": body.title or body.prompt[:36].title() or "AuraSonic Song",
+                        "style": style_full,
+                        "lyrics": body.lyrics,
+                        "instrumental": body.instrumental,
+                        "vocal_gender": vocal_gender,
+                        "vocal_language": body.vocal_language,
+                        "duration_s": body.duration_s,
+                    },
+                    quota,
+                )
+                return {"job_id": job_id, "status": "queued", "quota": quota, "token_charge": charge}
+            except Exception as exc:
+                try:
+                    release_free_generation(user["id"])
+                except Exception:
+                    pass
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "message": "Không thể gửi tác vụ vào hàng đợi ACE-Step. Quota đã được trả lại.",
+                        "provider_error": str(exc)[:500],
+                    },
+                ) from exc
+
+        try:
+            song_data = await generate_suno_song(
+                prompt=body.prompt,
+                title=body.title,
+                style=style_full,
+                lyrics=body.lyrics,
+                custom_mode=body.custom_mode,
+                instrumental=body.instrumental,
+                vocal_gender=vocal_gender,
+                vocal_language=body.vocal_language,
+                model_version=body.model_version,
+                duration_s=body.duration_s,
+                weirdness=body.weirdness,
+                style_influence=body.style_influence,
+                gemini_api_key=sys_cfg.get("GEMINI_API_KEY"),
+                api_box_key=sys_cfg.get("API_BOX_KEY") if body.use_cloud_apibox else None,
+                api_box_url=sys_cfg.get("API_BOX_URL", "https://api.box/v1"),
+            )
+        except Exception as exc:
+            try:
+                release_free_generation(user["id"])
+            except Exception:
+                pass
+            refunded = {"balance_after": user.get("tokens_balance", 0)}
+            if int(charge.get("tokens_cost", 0)) > 0:
+                refunded = db.refund_tokens(
+                    user["id"],
+                    int(charge["tokens_cost"]),
+                    "Hoàn Token do ACE-Step không tạo được audio",
+                    {"provider": "ACE-Step 1.5", "error": str(exc)[:300]},
+                )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "message": "Nhà cung cấp AI chưa sẵn sàng hoặc tác vụ tạo nhạc thất bại. Token đã được hoàn nếu đã thu.",
+                    "provider_error": str(exc)[:500],
+                    "balance_after": refunded.get("balance_after"),
+                },
+            ) from exc
 
         tracks_meta = [
             {"instrument": inst, "volume": 0.9, "pan": 0.0, "muted": False, "solo": False}
@@ -757,7 +889,118 @@ def create_app() -> FastAPI:
             latency,
             charge["tokens_cost"],
         )
-        return {"song": saved_song, "project": proj, "token_charge": charge}
+        return {"song": saved_song, "project": proj, "token_charge": charge, "quota": quota}
+
+    @app.get("/api/v1/music/jobs/{job_id}")
+    async def api_music_job_status(
+        job_id: str,
+        user: dict[str, Any] = Depends(get_current_user),
+    ):
+        job = get_music_job(user["id"], job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ hoặc bạn không có quyền truy cập.")
+        if job.get("status") == "completed":
+            return {"status": "completed", "already_completed": True}
+        if job.get("status") == "failed":
+            return {"status": "failed", "error": job.get("error", "Tác vụ đã thất bại.")}
+        if job.get("status") == "finalizing":
+            return {"status": "running", "message": "Đang lưu bản thu hoàn tất."}
+
+        try:
+            result = await poll_ace_step_task(
+                str(job["provider_task_id"]),
+                bool(job.get("provider_native_api")),
+            )
+        except Exception as exc:
+            # Keep the durable job and quota reservation; a transient poll failure
+            # must not create another upstream generation.
+            update_music_job(job_id, {"status": "queued", "last_poll_error": str(exc)[:400]})
+            return {"status": "queued", "message": "Chưa lấy được trạng thái từ ACE-Step; sẽ thử kiểm tra lại."}
+
+        if result["status"] in ("queued", "running"):
+            update_music_job(
+                job_id,
+                {
+                    "status": result["status"],
+                    "queue_position": result.get("queue_position"),
+                    "eta_seconds": result.get("eta_seconds"),
+                },
+            )
+            return {
+                "status": result["status"],
+                "queue_position": result.get("queue_position"),
+                "eta_seconds": result.get("eta_seconds"),
+                "quota": job.get("quota"),
+            }
+
+        if result["status"] == "failed":
+            try:
+                release_free_generation(user["id"], (job.get("quota") or {}).get("day_utc"))
+            finally:
+                update_music_job(job_id, {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")})
+            return {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")}
+
+        if not claim_music_job_finalization(job_id):
+            return {"status": "running", "message": "Tác vụ đang được một tiến trình khác hoàn tất."}
+
+        try:
+            meta = job.get("metadata") or {}
+            title = str(meta.get("title") or "AuraSonic Song")
+            instrumental = bool(meta.get("instrumental"))
+            lyrics = "" if instrumental else str(result.get("lyrics") or meta.get("lyrics") or "")
+            audio_b64 = base64.b64encode(result["audio_bytes"]).decode("ascii")
+            style = str(meta.get("style") or "ACE-Step 1.5")
+            duration_s = float(result.get("duration_s") or meta.get("duration_s") or 32)
+            bpm = int(result.get("bpm") or 110)
+            musical_key = str(result.get("musical_key") or "C")
+            cover_svg = _generate_cover_svg(title, style, str(meta.get("prompt") or title))
+    
+            project = db.save_project(
+                user["id"],
+                name=title,
+                bpm=bpm,
+                beats_per_bar=4,
+                musical_key=musical_key,
+                scale_type="major",
+                duration_s=duration_s,
+                notes=[],
+                tracks=[],
+                ai_prompt=str(meta.get("prompt") or ""),
+            )
+            song = db.save_song(
+                user["id"],
+                project_id=project["id"],
+                title=project["name"],
+                style=style,
+                lyrics=lyrics,
+                vocal_gender="instrumental" if instrumental else str(meta.get("vocal_gender") or "female"),
+                model_version="ACE-Step 1.5",
+                bpm=bpm,
+                musical_key=musical_key,
+                duration_s=duration_s,
+                audio_b64=audio_b64,
+                cover_svg=cover_svg,
+                metadata={
+                    "provider": "ACE-Step 1.5",
+                    "provider_task_id": job["provider_task_id"],
+                    "audio_format": result.get("audio_format", "mp3"),
+                    "instruments": [],
+                    "timestamps": [],
+                },
+            )
+            update_music_job(job_id, {"status": "completed", "song_id": song["id"], "project_id": project["id"]})
+    
+        except Exception as exc:
+            update_music_job(job_id, {"status": "queued", "last_finalize_error": str(exc)[:400]})
+            raise HTTPException(status_code=503, detail="Đã tạo audio nhưng chưa lưu được bản thu; hãy tiếp tục kiểm tra tác vụ này.") from exc
+
+        return {
+            "status": "completed",
+            "song": song,
+            "project": project,
+            "quota": job.get("quota"),
+            "token_charge": {"tokens_cost": 0, "balance_after": user.get("tokens_balance", 0), "free_quota": True},
+        }
 
     @app.post("/api/v1/music/extend")
     async def api_suno_extend(
@@ -1110,13 +1353,21 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="Dữ liệu audio base64 không hợp lệ.") from exc
 
         try:
-            out_bytes, mime = await asyncio.to_thread(
-                _encode_audio_via_ffmpeg,
-                wav_bytes,
-                fmt,
-                title=body.title,
-                artist=user["display_name"],
-            )
+            source_format = body.source_format.lower().lstrip(".")
+            if source_format == "mp3" and fmt == "mp3":
+                out_bytes, mime = wav_bytes, "audio/mpeg"
+            else:
+                input_wav = wav_bytes
+                if source_format == "mp3":
+                    samples, sample_rate = decode_audio_bytes(wav_bytes, target_sr=SAMPLE_RATE, mono=False)
+                    input_wav = encode_wav_bytes(samples, sample_rate)
+                out_bytes, mime = await asyncio.to_thread(
+                    _encode_audio_via_ffmpeg,
+                    input_wav,
+                    fmt,
+                    title=body.title,
+                    artist=user["display_name"],
+                )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Lỗi chuyển đổi {fmt.upper()}: {exc}") from exc
 

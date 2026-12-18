@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { apiFetch, estimateTokens, getStoredToken, loadProject, saveBlobToDisk } from "../api";
-import type { StudioAudioEngine } from "../audioEngine";
+import { useEffect, useState } from "react";
+import { apiFetch, getStoredToken, loadProject, saveBlobToDisk } from "../api";
 import { LANGUAGES, tr, type LangCode } from "../i18n";
-import type { PersonaItem, ProjectFull, RollNote, SunoSong, WorkloadEstimate } from "../types";
+import type { PersonaItem, ProjectFull, RollNote, SunoSong } from "../types";
 import {
   ArrowRightLeft,
   Coins,
@@ -10,12 +9,9 @@ import {
   Download,
   FastForward,
   Music4,
-  Radio,
   RefreshCw,
   Sparkles,
-  Square,
   UserCheck,
-  Wand2,
 } from "lucide-react";
 
 const STYLE_CHIPS = [
@@ -33,8 +29,6 @@ const META_TAGS = ["[Intro]", "[Verse 1]", "[Pre-Chorus]", "[Chorus]", "[Verse 2
 
 export function SunoStudioPanel(props: {
   lang: LangCode;
-  isAdminFree: boolean;
-  audio: StudioAudioEngine;
   pianoRollTitle: string;
   pianoRollBpm: number;
   pianoRollKey: string;
@@ -45,8 +39,6 @@ export function SunoStudioPanel(props: {
 }) {
   const {
     lang,
-    isAdminFree,
-    audio,
     pianoRollTitle,
     pianoRollBpm,
     pianoRollKey,
@@ -60,12 +52,9 @@ export function SunoStudioPanel(props: {
   const [prompt, setPrompt] = useState("Một bản ballad cảm xúc về thành phố rực sáng trong đêm mưa");
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState("V-Pop Emotional Ballad, Piano, Strings");
-  const [lyrics, setLyrics] = useState(
-    "[Intro]\n(Dạo piano nhẹ nhàng)\n\n[Verse 1]\nĐêm buông xuống trên con đường quen thuộc\nTừng nốt nhạc khẽ vang lên trong không gian\n\n[Chorus]\nHãy cất tiếng hát cùng ánh sáng bình minh\nVượt qua giông tố để thấy tim mình bình yên\n\n[Outro]\n(Nhạc nhỏ dần)"
-  );
-  const [instrumental, setInstrumental] = useState(false);
+  const [lyrics, setLyrics] = useState("");  const [instrumental, setInstrumental] = useState(false);
   const [vocalGender, setVocalGender] = useState<"female" | "male">("female");
-  const [modelVer, setModelVer] = useState<"suno-v5" | "suno-v4.5" | "suno-v4.0">("suno-v5");
+  const modelVer = "ace-step-1.5";
   const [durationS, setDurationS] = useState(32);
   const [weirdness, setWeirdness] = useState(0.35);
   const [styleInfluence, setStyleInfluence] = useState(0.75);
@@ -74,16 +63,11 @@ export function SunoStudioPanel(props: {
 
   const [songs, setSongs] = useState<SunoSong[]>([]);
   const [personas, setPersonas] = useState<PersonaItem[]>([]);
-  const [estimate, setEstimate] = useState<WorkloadEstimate | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [activeSong, setActiveSong] = useState<SunoSong | null>(null);
 
-  // Web Audio + Web Speech API rhythm-synced preview
-  const [syncPlaying, setSyncPlaying] = useState(false);
-  const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
-  const syncTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     apiFetch<{ songs: SunoSong[]; personas: PersonaItem[] }>("/api/songs")
@@ -95,21 +79,9 @@ export function SunoStudioPanel(props: {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    estimateTokens("suno_generate", {
-      duration_s: durationS,
-      instrumental,
-      model_version: modelVer,
-    })
-      .then(setEstimate)
-      .catch(() => {});
-  }, [durationS, instrumental, modelVer]);
 
-  useEffect(() => {
-    return () => {
-      stopSyncedPreview();
-    };
-  }, []);
+
+
 
   function importFromPianoRoll() {
     const insts = Array.from(new Set(pianoRollNotes.map((n) => n.instrument))).join(", ");
@@ -117,121 +89,30 @@ export function SunoStudioPanel(props: {
     setStyle(`${pianoRollBpm} BPM, Key ${pianoRollKey} ${pianoRollScale}, ${insts || "Piano & Synth"}`);
     setPrompt(`Phát triển ca khúc dựa trên bản phối ${pianoRollTitle} (${pianoRollBpm} BPM, giọng ${pianoRollKey} ${pianoRollScale}, ${pianoRollNotes.length} nốt)`);
     setCustomMode(true);
-    setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang Suno AI Vocal Publisher!`);
-  }
-
-  function stopSyncedPreview() {
-    if (syncTimerRef.current !== null) {
-      window.clearInterval(syncTimerRef.current);
-      syncTimerRef.current = null;
-    }
-    audio.stop();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSyncPlaying(false);
-    setActiveLineIdx(-1);
-  }
-
-  function startSyncedPreview() {
-    if (syncPlaying) {
-      stopSyncedPreview();
-      return;
-    }
-    const textSource = activeSong?.lyrics || lyrics;
-    const lines = textSource
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l && !/^\[.*\]$/.test(l) && !/^\(.*\)$/.test(l));
-
-    const beatSec = 60 / Math.max(40, pianoRollBpm || 110);
-    const barSec = beatSec * 4;
-
-    audio.stop();
-    audio.play();
-    setSyncPlaying(true);
-
-    if (!lines.length || !("speechSynthesis" in window)) return;
-
-    const speechLang = LANGUAGES.find((l) => l.code === singLang)?.speechLang || "vi-VN";
-    let lastSpokenIdx = -1;
-
-    const speakLine = (idx: number) => {
-      if (idx >= lines.length) return;
-      const utt = new SpeechSynthesisUtterance(lines[idx]);
-      utt.lang = speechLang;
-      utt.rate = Math.max(0.8, Math.min(1.25, (pianoRollBpm || 110) / 110));
-      utt.pitch = vocalGender === "female" ? 1.18 : 0.84;
-      utt.volume = 0.95;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utt);
-    };
-
-    speakLine(0);
-    setActiveLineIdx(0);
-    lastSpokenIdx = 0;
-
-    syncTimerRef.current = window.setInterval(() => {
-      const pos = audio.currentTime;
-      const idx = Math.floor(pos / barSec);
-      if (idx >= lines.length) {
-        stopSyncedPreview();
-        return;
-      }
-      if (idx !== lastSpokenIdx) {
-        lastSpokenIdx = idx;
-        setActiveLineIdx(idx);
-        speakLine(idx);
-      }
-    }, 150);
-  }
-
-  async function handleWriteLyrics() {
-    setBusy("lyrics");
-    setError(null);
-    try {
-      const res = await apiFetch<{
-        title: string;
-        lyrics: string;
-        token_charge: { balance_after: number };
-      }>("/api/v1/music/lyrics", {
-        method: "POST",
-        body: JSON.stringify({
-          topic: prompt || title || "Đêm nhạc cảm xúc",
-          style,
-          language: singLang,
-        }),
-      });
-      setLyrics(res.lyrics);
-      if (!title) setTitle(res.title);
-      setCustomMode(true);
-      onBalanceUpdate(res.token_charge.balance_after);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
+    setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang AuraSonic AI Song Studio!`);
   }
 
   async function handleCreateSong() {
     setBusy("create");
     setError(null);
-    setInfoMsg(null);
+    setInfoMsg("Đang gửi tác vụ vào hàng đợi ACE-Step 1.5...");
     try {
-      const res = await apiFetch<{
-        song: SunoSong;
-        project: ProjectFull;
+      const queued = await apiFetch<{
+        job_id: string;
+        status: string;
+        quota: { used: number; limit: number; remaining: number };
         token_charge: { balance_after: number };
-      }>("/api/v1/music/generate", {
+      }>(instrumental ? "/api/v1/music/instrumental" : "/api/v1/music/song", {
         method: "POST",
         body: JSON.stringify({
           prompt,
           title,
           style,
-          lyrics,
+          lyrics: instrumental ? "" : lyrics,
           custom_mode: customMode,
           instrumental,
           vocal_gender: vocalGender,
+          vocal_language: singLang,
           model_version: modelVer,
           duration_s: durationS,
           weirdness,
@@ -239,10 +120,40 @@ export function SunoStudioPanel(props: {
           persona_id: selectedPersonaId || null,
         }),
       });
-      onBalanceUpdate(res.token_charge.balance_after);
-      setSongs((prev) => [res.song, ...prev]);
-      setActiveSong(res.song);
-      setInfoMsg(`Đã tạo ca khúc "${res.song.title}" thành công!`);
+
+      type JobPollResponse = {
+        status: string;
+        song?: SunoSong;
+        token_charge?: { balance_after: number };
+        quota?: { used: number; limit: number; remaining: number };
+        queue_position?: number | null;
+        eta_seconds?: number | null;
+        error?: string;
+      };
+      let completed: JobPollResponse | null = null;
+
+      // Poll the durable Firestore job; each request is short and safe for Vercel Hobby.
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
+        completed = await apiFetch<JobPollResponse>(
+          `/api/v1/music/jobs/${queued.job_id}`,
+        );
+        if (completed.status === "completed" && completed.song) break;
+        if (completed.status === "failed") throw new Error(completed.error || "ACE-Step không tạo được bài hát.");
+        const queueText = completed.queue_position
+          ? ` · vị trí hàng đợi ${completed.queue_position}`
+          : "";
+        setInfoMsg(`ACE-Step đang ${completed.status === "running" ? "tạo nhạc" : "xếp hàng"}${queueText}. Vui lòng giữ trang này mở.`);
+      }
+
+      if (!completed || completed.status !== "completed" || !completed.song) {
+        throw new Error(`Tác vụ vẫn đang xử lý. Mã tác vụ: ${queued.job_id}. Vui lòng chờ và không gửi yêu cầu tạo trùng.`);
+      }
+      onBalanceUpdate(completed.token_charge?.balance_after ?? queued.token_charge.balance_after);
+      setSongs((prev) => [completed!.song!, ...prev]);
+      setActiveSong(completed.song);
+      const quota = completed.quota || queued.quota;
+      setInfoMsg(`Đã tạo "${completed.song.title}". Còn ${quota.remaining} / ${quota.limit} lượt miễn phí hôm nay (UTC).`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -316,7 +227,7 @@ export function SunoStudioPanel(props: {
         method: "POST",
         headers,
         credentials: "include",
-        body: JSON.stringify({ audio_b64: song.audio_b64, title: song.title, format }),
+        body: JSON.stringify({ audio_b64: song.audio_b64, title: song.title, format, source_format: song.metadata?.audio_format ?? "wav" }),
       });
       if (!resp.ok) {
         const txt = await resp.text();
@@ -331,11 +242,6 @@ export function SunoStudioPanel(props: {
       setBusy(null);
     }
   }
-
-  const singableLines = (activeSong?.lyrics || lyrics)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !/^\[.*\]$/.test(l) && !/^\(.*\)$/.test(l));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -369,62 +275,40 @@ export function SunoStudioPanel(props: {
           {tr(lang, "importFromRoll")} ({pianoRollNotes.length} nốt • {pianoRollBpm} BPM)
         </button>
 
-        {/* Live Web Audio + Web Speech Sync Preview */}
-        <div className="rounded-xl bg-[#0b0c10] border border-white/10 p-3 space-y-2">
-          <button
-            type="button"
-            onClick={startSyncedPreview}
-            className={`w-full py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition ${
-              syncPlaying
-                ? "bg-[#ff5b7a] text-white animate-pulse"
-                : "bg-[#4ad295]/20 border border-[#4ad295]/40 text-[#4ad295] hover:bg-[#4ad295]/30"
-            }`}
-          >
-            {syncPlaying ? <Square className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
-            {syncPlaying ? tr(lang, "stopSyncPreview") : tr(lang, "syncPreviewBtn")}
-          </button>
-          {syncPlaying && activeLineIdx >= 0 && singableLines[activeLineIdx] && (
-            <div className="text-center text-xs font-semibold text-[#ff9aac] py-1">
-              ♪ {singableLines[activeLineIdx]} ♪
-            </div>
-          )}
-        </div>
+        {!instrumental && (
+          <div className="rounded-xl bg-[#4ad295]/10 border border-[#4ad295]/30 p-3 text-xs text-[#b8f5d6]">
+            Chế độ này gửi lời bài hát trực tiếp đến ACE-Step 1.5 để tạo giọng hát theo giai điệu. Không dùng đọc lời bằng trình duyệt làm vocal.
+          </div>
+        )}
 
-        {/* Model + Vocal + Language */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <select
-            value={modelVer}
-            onChange={(e) => setModelVer(e.target.value as typeof modelVer)}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2 font-mono"
-          >
-            <option value="suno-v5">Suno v5.0</option>
-            <option value="suno-v4.5">Suno v4.5</option>
-            <option value="suno-v4.0">Suno v4.0</option>
+        {/* Separate products: sung song vs instrumental */}
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => setInstrumental(false)}
+            className={`rounded-xl border px-3 py-3 text-left text-xs font-bold transition ${!instrumental ? "bg-[#ff5b7a]/15 border-[#ff5b7a] text-white" : "bg-white/5 border-white/10 text-[#aaacb9]"}`}>
+            <span className="block text-sm">🎤 Ca khúc có ca sĩ AI</span>
+            <span className="block mt-1 text-[10px] font-normal opacity-75">AI hát lời bài hát thành vocal thực</span>
+          </button>
+          <button type="button" onClick={() => setInstrumental(true)}
+            className={`rounded-xl border px-3 py-3 text-left text-xs font-bold transition ${instrumental ? "bg-[#38bdf8]/15 border-[#38bdf8] text-white" : "bg-white/5 border-white/10 text-[#aaacb9]"}`}>
+            <span className="block text-sm">🎹 Nhạc không lời</span>
+            <span className="block mt-1 text-[10px] font-normal opacity-75">Chỉ giai điệu và nhạc cụ</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          {!instrumental && (
+            <select value={vocalGender} onChange={(e) => setVocalGender(e.target.value as "female" | "male")}
+              className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2">
+              <option value="female">Ưu tiên giọng ca nữ</option>
+              <option value="male">Ưu tiên giọng ca nam</option>
+            </select>
+          )}
+          <select value={singLang} onChange={(e) => setSingLang(e.target.value as LangCode)}
+            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2">
+            {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
-          <select
-            value={instrumental ? "inst" : vocalGender}
-            onChange={(e) => {
-              if (e.target.value === "inst") setInstrumental(true);
-              else {
-                setInstrumental(false);
-                setVocalGender(e.target.value as "female" | "male");
-              }
-            }}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2"
-          >
-            <option value="female">Giọng Nữ</option>
-            <option value="male">Giọng Nam</option>
-            <option value="inst">Instrumental</option>
-          </select>
-          <select
-            value={singLang}
-            onChange={(e) => setSingLang(e.target.value as LangCode)}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>{l.label}</option>
-            ))}
-          </select>
+          <div className="rounded-lg bg-white/5 border border-white/10 px-2 py-2 text-[#4ad295] font-semibold">
+            ACE-Step 1.5 · Open-source
+          </div>
         </div>
 
         {personas.length > 0 && (
@@ -433,7 +317,7 @@ export function SunoStudioPanel(props: {
             onChange={(e) => setSelectedPersonaId(e.target.value)}
             className="w-full rounded-lg bg-[#0b0c10] border border-white/15 px-3 py-2 text-xs"
           >
-            <option value="">— Persona (Voice &amp; Style DNA) —</option>
+            <option value="">— Persona (phong cách ca sĩ) —</option>
             {personas.map((p) => (
               <option key={p.id} value={p.id}>{p.name} ({p.style})</option>
             ))}
@@ -443,15 +327,7 @@ export function SunoStudioPanel(props: {
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-xs text-[#aaacb9]">Chủ đề / Prompt</label>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void handleWriteLyrics()}
-              className="inline-flex items-center gap-1 text-[11px] text-[#4ad295] hover:underline"
-            >
-              <Wand2 className="w-3 h-3" />
-              {busy === "lyrics" ? "..." : "AI Viết Lời"}
-            </button>
+
           </div>
           <textarea
             rows={2}
@@ -470,6 +346,7 @@ export function SunoStudioPanel(props: {
               placeholder="Tên bài hát (chống trùng Slug + Base36)..."
               className="w-full rounded-lg bg-[#0b0c10] border border-white/15 px-3 py-2 text-sm"
             />
+            {!instrumental && (
             <div>
               <div className="flex flex-wrap gap-1 mb-1.5">
                 {META_TAGS.map((tag) => (
@@ -490,6 +367,7 @@ export function SunoStudioPanel(props: {
                 className="w-full rounded-xl bg-[#0b0c10] border border-white/15 px-3 py-2 text-xs font-mono leading-relaxed outline-none focus:border-[#ff5b7a]"
               />
             </div>
+            )}
           </>
         )}
 
@@ -517,7 +395,7 @@ export function SunoStudioPanel(props: {
         <div className="grid grid-cols-3 gap-2 text-[11px] text-[#aaacb9]">
           <label>
             Thời lượng: {durationS}s
-            <input type="range" min={16} max={90} step={4} value={durationS} onChange={(e) => setDurationS(Number(e.target.value))} className="w-full accent-[#38bdf8]" />
+            <input type="range" min={16} max={60} step={4} value={durationS} onChange={(e) => setDurationS(Number(e.target.value))} className="w-full accent-[#38bdf8]" />
           </label>
           <label>
             Weirdness: {Math.round(weirdness * 100)}%
@@ -540,10 +418,10 @@ export function SunoStudioPanel(props: {
         >
           <Sparkles className="w-4 h-4" />
           {busy === "create"
-            ? "Đang sáng tác nhạc & giọng hát..."
-            : isAdminFree
-              ? "Tạo Ca Khúc Hoàn Chỉnh (ADMIN FREE — 0 Tokens)"
-              : `Tạo Ca Khúc (${estimate?.total_tokens ?? "..."} tokens)`}
+            ? (instrumental ? "Đang tạo nhạc không lời..." : "Đang tạo ca khúc có giọng hát AI...")
+            : instrumental
+              ? "Tạo Nhạc Không Lời · Miễn phí trong quota"
+              : "Tạo Ca Khúc Có Ca Sĩ AI · Miễn phí trong quota"}
         </button>
       </div>
 
@@ -571,7 +449,7 @@ export function SunoStudioPanel(props: {
                 </div>
                 <audio
                   controls
-                  src={`data:audio/wav;base64,${activeSong.audio_b64}`}
+                  src={`data:${activeSong.metadata?.audio_format === "mp3" ? "audio/mpeg" : "audio/wav"};base64,${activeSong.audio_b64}`}
                   className="w-full h-9"
                 />
                 <div className="flex flex-wrap gap-2 pt-1">

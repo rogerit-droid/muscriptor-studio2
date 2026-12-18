@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { firebaseAuth } from "./lib/firebase";
 import {
   checkProjectName,
   fetchCatalog,
@@ -156,15 +157,26 @@ export function App() {
   };
 
   useEffect(() => {
-    Promise.all([fetchCatalog(), fetchMe().catch(() => null)])
-      .then(([cat, meRes]) => {
+    let active = true;
+    (async () => {
+      try {
+        // Wait until Firebase restores its persisted session before calling the API.
+        await firebaseAuth.authStateReady();
+        const [cat, meRes] = await Promise.all([
+          fetchCatalog(),
+          fetchMe().catch(() => null),
+        ]);
+        if (!active) return;
         setCatalog(cat);
         if (meRes) {
           setUser(meRes.user);
           setPlan(meRes.plan);
         }
-      })
-      .finally(() => setBooting(false));
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   const durationSec = Math.max(8, notes.reduce((m, n) => Math.max(m, n.end), 8));
@@ -899,6 +911,7 @@ export function App() {
               {/* Center Piano Roll Canvas */}
               <div className="lg:col-span-9 studio-card p-3.5">
                 <PianoRollEditor
+                  audio={audio}
                   notes={notes}
                   onChangeNotes={updateNotesWithHistory}
                   activeInstrument={activeInstrument}
@@ -910,8 +923,7 @@ export function App() {
                   onSeek={(s) => audio.seek(s)}
                   tool={tool}
                   snapStepsPerBeat={snapSteps}
-                  audio={audio}
-                />
+                      />
               </div>
             </div>
 
@@ -929,8 +941,6 @@ export function App() {
         {tab === "suno" && (
           <SunoStudioPanel
             lang={lang}
-            isAdminFree={Boolean(user.unlimited_tokens || user.is_admin)}
-            audio={audio}
             pianoRollTitle={projectName}
             pianoRollBpm={bpm}
             pianoRollKey={musicalKey}
