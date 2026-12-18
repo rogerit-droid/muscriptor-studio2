@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import database as db
+from backend.firebase_auth import verify_firebase_id_token
 from backend.music_engine.ai_assistant import (
     GENRE_PRESETS,
     analyze_and_advise,
@@ -93,6 +94,10 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     identifier: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=1, max_length=128)
+
+
+class FirebaseLinkRequest(BaseModel):
+    id_token: str = Field(min_length=100, max_length=16384)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -309,11 +314,22 @@ async def get_current_user(
             return user
 
     token = _extract_token(authorization, request)
+    # Firebase ID tokens are JWTs. Resolve them only through an existing
+    # firebase_uid link; never create or elevate an account from token claims.
+    if token and token.startswith("eyJ"):
+        try:
+            decoded = verify_firebase_id_token(token)
+            firebase_user = db.get_user_by_firebase_uid(str(decoded.get("uid", "")))
+            if firebase_user is not None:
+                return firebase_user
+        except Exception:
+            pass
+
     user = db.get_user_by_session(token)
     if user is None:
         raise HTTPException(
             status_code=401,
-            detail="Vui lòng đăng nhập hoặc cung cấp X-API-Key hợp lệ.",
+            detail="Vui lòng đăng nhập hoặc cung cấp Firebase ID Token/API Key hợp lệ.",
         )
     return user
 
@@ -473,6 +489,31 @@ def create_app() -> FastAPI:
         return {
             "user": user,
             "plan": get_plan(user["plan_id"]).__dict__,
+        }
+
+    @app.post("/api/auth/link-firebase")
+    async def link_firebase_account(
+        body: FirebaseLinkRequest,
+        legacy_user: dict[str, Any] = Depends(get_current_user),
+    ):
+        """Link Firebase only after a valid legacy session proves account ownership."""
+        try:
+            decoded = verify_firebase_id_token(body.id_token)
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Firebase ID Token không hợp lệ hoặc đã hết hạn.") from exc
+
+        firebase_email = str(decoded.get("email", "")).strip().lower()
+        firebase_uid = str(decoded.get("uid", "")).strip()
+        if not firebase_uid or not firebase_email:
+            raise HTTPException(status_code=400, detail="Firebase account must include UID and email.")
+        try:
+            linked_user = db.link_firebase_uid(legacy_user["id"], firebase_uid, firebase_email)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "user": linked_user,
+            "plan": get_plan(linked_user["plan_id"]).__dict__,
+            "linked": True,
         }
 
     @app.post("/api/auth/change-password")
