@@ -337,7 +337,7 @@ export function SunoStudioPanel(props: {
           />
         </div>
 
-        {customMode && !instrumental && (
+        {customMode && (
           <>
             <input
               type="text"
@@ -346,6 +346,7 @@ export function SunoStudioPanel(props: {
               placeholder="Tên bài hát (chống trùng Slug + Base36)..."
               className="w-full rounded-lg bg-[#0b0c10] border border-white/15 px-3 py-2 text-sm"
             />
+            {!instrumental && (
             <div>
               <div className="flex flex-wrap gap-1 mb-1.5">
                 {META_TAGS.map((tag) => (
@@ -366,6 +367,7 @@ export function SunoStudioPanel(props: {
                 className="w-full rounded-xl bg-[#0b0c10] border border-white/15 px-3 py-2 text-xs font-mono leading-relaxed outline-none focus:border-[#ff5b7a]"
               />
             </div>
+            )}
           </>
         )}
 
