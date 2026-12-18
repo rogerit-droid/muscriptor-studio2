@@ -220,21 +220,10 @@ async def generate_suno_song(
     cloud_res = None
 
     style_prompt = f"{style} {prompt}".strip()
-    if not custom_mode or not lyrics.strip():
-        if not instrumental:
-            lyr_res = await generate_lyrics(
-                prompt or style or "Đêm nhạc cảm xúc",
-                style=style or "Modern Pop",
-                gemini_api_key=gemini_api_key,
-            )
-            resolved_lyrics = lyrics.strip() or lyr_res["lyrics"]
-            resolved_title = title.strip() or lyr_res["title"]
-        else:
-            resolved_lyrics = ""
-            resolved_title = title.strip() or (prompt[:36].title() or "Instrumental Track")
-    else:
-        resolved_lyrics = lyrics.strip()
-        resolved_title = title.strip() or "Custom Song"
+    # Leave lyrics empty when the user supplies only a prompt. ACE-Step's built-in
+    # sample mode generates lyrics and vocals without calling a paid Gemini API.
+    resolved_lyrics = lyrics.strip() if not instrumental else ""
+    resolved_title = title.strip() or (prompt[:36].title() or ("Instrumental Track" if instrumental else "AI Song"))
 
     # Route real song generation to ACE-Step 1.5. Never fake a singer with TTS/formants.
     ace_step_url = os.environ.get("ACESTEP_API_URL", "").strip()
@@ -258,7 +247,7 @@ async def generate_suno_song(
         return {
             "title": resolved_title,
             "style": meta_style,
-            "lyrics": "" if instrumental else resolved_lyrics,
+            "lyrics": "" if instrumental else (ace.get("lyrics") or resolved_lyrics),
             "vocal_gender": "instrumental" if instrumental else vocal_gender,
             "model_version": "ACE-Step 1.5",
             "bpm": ace["bpm"],
