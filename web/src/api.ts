@@ -1,3 +1,4 @@
+import { firebaseAuth } from "./lib/firebase";
 import type {
   CatalogData,
   EffectsConfig,
@@ -52,8 +53,9 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = getStoredToken();
   const headers = new Headers(options.headers);
+  const firebaseUser = firebaseAuth.currentUser;
+  const token = firebaseUser ? await firebaseUser.getIdToken() : getStoredToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (
     options.body &&
@@ -114,11 +116,35 @@ export async function loginUser(identifier: string, password: string) {
 }
 
 export async function logoutUser() {
+  const legacyToken = getStoredToken();
   try {
-    await apiFetch("/api/auth/logout", { method: "POST" });
+    const headers = new Headers();
+    if (legacyToken) headers.set("Authorization", `Bearer ${legacyToken}`);
+    await fetch("/api/auth/logout", { method: "POST", headers, credentials: "include" });
   } finally {
     setStoredToken(null);
+    const { signOut } = await import("firebase/auth");
+    await signOut(firebaseAuth);
   }
+}
+
+export async function linkFirebaseAccount(legacyToken: string) {
+  const firebaseUser = firebaseAuth.currentUser;
+  if (!firebaseUser) throw new Error("Bạn cần đăng nhập Firebase trước khi liên kết.");
+  const idToken = await firebaseUser.getIdToken(true);
+  const response = await fetch("/api/auth/link-firebase", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${legacyToken}`,
+    },
+    credentials: "include",
+    body: JSON.stringify({ id_token: idToken }),
+  });
+  if (!response.ok) throw await parseError(response);
+  const result = await response.json() as { user: UserProfile; plan: SubscriptionPlan; linked: boolean };
+  setStoredToken(null);
+  return result;
 }
 
 export async function fetchMe() {
