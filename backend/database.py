@@ -689,6 +689,45 @@ def deduct_tokens(
         }
 
 
+
+def refund_tokens(
+    user_id: str,
+    amount: int,
+    description: str,
+    workload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Refund a previously charged generation when the upstream provider fails."""
+    amount = max(0, int(amount))
+    now = _utc_iso()
+    with _WRITE_LOCK, get_conn() as conn:
+        row = conn.execute("SELECT tokens_balance FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            raise ValueError("User not found")
+        before = int(row["tokens_balance"])
+        after = before + amount
+        conn.execute("UPDATE users SET tokens_balance = ? WHERE id = ?", (after, user_id))
+        conn.execute(
+            """
+            INSERT INTO token_transactions (
+                id, user_id, action_type, description, workload_json,
+                tokens_delta, balance_before, balance_after, project_id, created_at
+            ) VALUES (?, ?, 'refund', ?, ?, ?, ?, ?, NULL, ?)
+            """,
+            (
+                str(uuid.uuid4()),
+                user_id,
+                description,
+                json.dumps(workload or {}, ensure_ascii=False),
+                amount,
+                before,
+                after,
+                now,
+            ),
+        )
+        conn.commit()
+    return {"tokens_refunded": amount, "balance_after": after}
+
+
 def subscribe_plan(user_id: str, plan_id: str) -> dict[str, Any]:
     plan = get_plan(plan_id)
     now = _utc_now()
