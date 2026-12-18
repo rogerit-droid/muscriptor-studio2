@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { apiFetch, estimateTokens, getStoredToken, loadProject, saveBlobToDisk } from "../api";
+import { apiFetch, getStoredToken, loadProject, saveBlobToDisk } from "../api";
 import { LANGUAGES, tr, type LangCode } from "../i18n";
-import type { PersonaItem, ProjectFull, RollNote, SunoSong, WorkloadEstimate } from "../types";
+import type { PersonaItem, ProjectFull, RollNote, SunoSong } from "../types";
 import {
   ArrowRightLeft,
   Coins,
@@ -30,7 +30,6 @@ const META_TAGS = ["[Intro]", "[Verse 1]", "[Pre-Chorus]", "[Chorus]", "[Verse 2
 
 export function SunoStudioPanel(props: {
   lang: LangCode;
-  isAdminFree: boolean;
   pianoRollTitle: string;
   pianoRollBpm: number;
   pianoRollKey: string;
@@ -41,7 +40,6 @@ export function SunoStudioPanel(props: {
 }) {
   const {
     lang,
-    isAdminFree,
     pianoRollTitle,
     pianoRollBpm,
     pianoRollKey,
@@ -69,7 +67,6 @@ export function SunoStudioPanel(props: {
 
   const [songs, setSongs] = useState<SunoSong[]>([]);
   const [personas, setPersonas] = useState<PersonaItem[]>([]);
-  const [estimate, setEstimate] = useState<WorkloadEstimate | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -86,15 +83,7 @@ export function SunoStudioPanel(props: {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    estimateTokens("suno_generate", {
-      duration_s: durationS,
-      instrumental,
-      model_version: modelVer,
-    })
-      .then(setEstimate)
-      .catch(() => {});
-  }, [durationS, instrumental, modelVer]);
+
 
 
 
@@ -143,6 +132,7 @@ export function SunoStudioPanel(props: {
         song: SunoSong;
         project: ProjectFull;
         token_charge: { balance_after: number };
+        quota?: { used: number; limit: number; remaining: number };
       }>(instrumental ? "/api/v1/music/instrumental" : "/api/v1/music/song", {
         method: "POST",
         body: JSON.stringify({
@@ -164,7 +154,7 @@ export function SunoStudioPanel(props: {
       onBalanceUpdate(res.token_charge.balance_after);
       setSongs((prev) => [res.song, ...prev]);
       setActiveSong(res.song);
-      setInfoMsg(`Đã tạo ca khúc "${res.song.title}" thành công!`);
+      setInfoMsg(`Đã tạo "${res.song.title}". Còn ${res.quota?.remaining ?? "—"} / ${res.quota?.limit ?? "—"} lượt miễn phí hôm nay (UTC).`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -437,7 +427,8 @@ export function SunoStudioPanel(props: {
           {busy === "create"
             ? (instrumental ? "Đang tạo nhạc không lời..." : "Đang tạo ca khúc có giọng hát AI...")
             : instrumental
-              ? (isAdminFree ? "Tạo Nhạc Không Lời (0 Tokens)" : `Tạo Nhạc Không Lời (${estimate?.total_tokens ?? "..."} tokens)`)
+              ? "Tạo Nhạc Không Lời · Miễn phí trong quota"
+              : "Tạo Ca Khúc Có Ca Sĩ AI · Miễn phí trong quota"} tokens)`)
               : (isAdminFree ? "Tạo Ca Khúc Có Ca Sĩ AI (0 Tokens)" : `Tạo Ca Khúc Có Ca Sĩ AI (${estimate?.total_tokens ?? "..."} tokens)`)}
         </button>
       </div>
