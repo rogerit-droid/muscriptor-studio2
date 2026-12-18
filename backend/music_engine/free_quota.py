@@ -31,7 +31,7 @@ def _quota_context(user_id: str, day_override: str | None = None) -> tuple[Any, 
     return client, ref, limit, day
 
 
-def reserve_free_generation(user_id: str) -> dict[str, int]:
+def reserve_free_generation(user_id: str) -> dict[str, Any]:
     client, ref, limit, day = _quota_context(user_id)
     transaction = client.transaction()
 
