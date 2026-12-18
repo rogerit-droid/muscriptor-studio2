@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createUserWithEmailAndPassword, GoogleAuthProvider, signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
+import { createUserWithEmailAndPassword, GoogleAuthProvider, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect } from "firebase/auth";
 import { firebaseAuth } from "../lib/firebase";
 import { checkUsername, linkFirebaseAccount, loginUser, registerUser } from "../api";
 import { LANGUAGES, tr, type LangCode } from "../i18n";
@@ -84,13 +84,25 @@ export function AuthScreen(props: {
       } else {
         if (password !== confirmPassword) throw new Error("Mật khẩu xác nhận không khớp.");
         const normalizedEmail = email.trim().toLowerCase();
-        const credential = await createUserWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+        // Create the legacy profile first. If the backend is unavailable, do not
+        // leave an orphan Firebase account that blocks the user's next attempt.
         const legacy = await registerUser({
           username: username.trim(),
           email: normalizedEmail,
           password,
           display_name: displayName.trim() || username.trim(),
         });
+        let credential;
+        try {
+          credential = await createUserWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+        } catch (firebaseError) {
+          const code = (firebaseError as { code?: string }).code;
+          if (code === "auth/email-already-in-use") {
+            credential = await signInWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+          } else {
+            throw firebaseError;
+          }
+        }
         await credential.user.getIdToken(true);
         await linkFirebaseAccount(legacy.token);
         onSuccess(legacy.user, legacy.plan);
@@ -123,7 +135,12 @@ export function AuthScreen(props: {
         setError("Google đã đăng nhập thành công nhưng chưa liên kết với tài khoản AuraSonic cũ. Hãy nhập username/email và mật khẩu cũ bên dưới để xác minh quyền sở hữu.");
       }
     } catch (err) {
-      setError((err as Error).message || "Đăng nhập Google thất bại.");
+      const authError = err as Error & { code?: string };
+      if (authError.code === "auth/popup-blocked" || authError.code === "auth/operation-not-supported-in-this-environment") {
+        await signInWithRedirect(firebaseAuth, new GoogleAuthProvider());
+        return;
+      }
+      setError(authError.code ? `Google Sign-In (${authError.code}): ${authError.message}` : authError.message || "Đăng nhập Google thất bại.");
     } finally {
       setBusy(false);
     }
