@@ -62,7 +62,7 @@ from backend.music_engine.mt3_vocab import (
 )
 from backend.music_engine.free_quota import FreeQuotaExceeded, reserve_free_generation, release_free_generation
 from backend.music_engine.music_job_store import create_music_job, get_music_job, update_music_job
-from backend.music_engine.ace_step_provider import AceStepError, poll_ace_step_task, submit_ace_step_task
+from backend.music_engine.ace_step_provider import poll_ace_step_task, submit_ace_step_task
 from backend.music_engine.suno_engine import (
     _generate_cover_svg,
     _try_apibox_upstream,
