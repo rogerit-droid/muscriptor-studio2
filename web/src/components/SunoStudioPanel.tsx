@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Sparkles,
   UserCheck,
-  Wand2,
 } from "lucide-react";
 
 const STYLE_CHIPS = [
@@ -94,33 +93,6 @@ export function SunoStudioPanel(props: {
     setPrompt(`Phát triển ca khúc dựa trên bản phối ${pianoRollTitle} (${pianoRollBpm} BPM, giọng ${pianoRollKey} ${pianoRollScale}, ${pianoRollNotes.length} nốt)`);
     setCustomMode(true);
     setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang Suno AI Vocal Publisher!`);
-  }
-
-  async function handleWriteLyrics() {
-    setBusy("lyrics");
-    setError(null);
-    try {
-      const res = await apiFetch<{
-        title: string;
-        lyrics: string;
-        token_charge: { balance_after: number };
-      }>("/api/v1/music/lyrics", {
-        method: "POST",
-        body: JSON.stringify({
-          topic: prompt || title || "Đêm nhạc cảm xúc",
-          style,
-          language: singLang,
-        }),
-      });
-      setLyrics(res.lyrics);
-      if (!title) setTitle(res.title);
-      setCustomMode(true);
-      onBalanceUpdate(res.token_charge.balance_after);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
   }
 
   async function handleCreateSong() {
@@ -328,15 +300,7 @@ export function SunoStudioPanel(props: {
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-xs text-[#aaacb9]">Chủ đề / Prompt</label>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void handleWriteLyrics()}
-              className="inline-flex items-center gap-1 text-[11px] text-[#4ad295] hover:underline"
-            >
-              <Wand2 className="w-3 h-3" />
-              {busy === "lyrics" ? "..." : "AI Viết Lời"}
-            </button>
+
           </div>
           <textarea
             rows={2}
