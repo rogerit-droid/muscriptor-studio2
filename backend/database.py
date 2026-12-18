@@ -121,7 +121,8 @@ class _PostgresConnection:
 @contextmanager
 def get_conn():
     database_url = os.environ.get("DATABASE_URL", "").strip()
-    if database_url:
+    backend = os.environ.get("MUSCRIPTOR_DATABASE_BACKEND", "postgres").strip().lower()
+    if database_url and backend == "postgres":
         if psycopg is None:
             raise RuntimeError("DATABASE_URL is set but psycopg is not installed")
         # Supabase Transaction Pooler: disable prepared statements for port 6543.
