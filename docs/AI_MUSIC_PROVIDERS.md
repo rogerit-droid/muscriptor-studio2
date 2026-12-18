@@ -7,7 +7,7 @@
 - ACE-Step's upstream service owns the generation queue. The Vercel function submits one task, polls its status, and downloads the returned audio.
 - Instrumental requests explicitly send `[Instrumental]`; vocal-song requests send the user's lyrics and selected vocal language. Gender is a prompt hint, not a guaranteed voice identity control.
 - No browser speech synthesis, Edge-TTS, or formant fallback is accepted as a completed sung song.
-- If the provider is unavailable, the API returns an error and refunds the deducted application tokens.
+- If the provider is unavailable, the API returns an error and releases the reserved free quota.
 
 ### Preview-only environment
 
@@ -22,8 +22,8 @@ These variables must remain scoped to the Preview branch. Do not copy them to Pr
 
 - The upstream hosted Space controls its own GPU quota, queue, sleep/wake behavior, and availability. AuraSonic cannot promise unlimited free inference or a fixed wait time.
 - AuraSonic enforces an initial quota of 2 successful generation reservations per user per UTC day through Firestore collection `aurasonic_music_daily_quota`. Configure `AURASONIC_FREE_DAILY_GENERATIONS` per environment to change the limit.
-- Generation requests use the provider queue and currently poll the provider within the Vercel request. This is a Preview implementation; if queue wait exceeds the function execution window, move to a durable asynchronous job/status flow before broad production release.
-- Successful generation does not deduct application tokens. Failed provider calls release the Firestore quota reservation; a timeout may still mean the upstream job is running, so do not retry repeatedly until its status is checked.
+- Generation uses separate submit and status-poll endpoints. Firestore persists job ownership/status, while ACE-Step owns the shared GPU queue. The browser polls `/api/v1/music/jobs/{job_id}`; Vercel functions do not wait for the full song generation.
+- Successful generation does not deduct application tokens. Explicit provider failures release the Firestore quota reservation; transient poll errors retain the same job so a retry does not submit duplicate generation.
 
 ## YuE (secondary evaluation)
 
@@ -37,5 +37,6 @@ These variables must remain scoped to the Preview branch. Do not copy them to Pr
 1. Instrumental request returns real audio and no lyrics/vocal metadata.
 2. Vocal request with Vietnamese lyrics returns audio from ACE-Step and preserves lyrics/language metadata.
 3. No provider configured or provider failure returns a clear error; it must never return the local synthetic voice.
-4. Failed provider jobs refund application tokens.
-5. The same test suite must run on Preview before any Production environment changes.
+4. Failed provider jobs release the Firestore free quota; successful jobs do not deduct app tokens.
+5. Job ownership is checked on every status poll; one user cannot poll another user's job.
+6. The same test suite must run on Preview before any Production environment changes.
