@@ -211,6 +211,7 @@ class SunoGenerateRequest(BaseModel):
     custom_mode: bool = False
     instrumental: bool = False
     vocal_gender: str = "female"
+    vocal_language: str = "vi"
     model_version: str = "suno-v5"
     duration_s: int = Field(default=32, ge=12, le=180)
     weirdness: float = Field(default=0.35, ge=0.0, le=1.0)
@@ -748,6 +749,7 @@ def create_app() -> FastAPI:
                 custom_mode=body.custom_mode,
                 instrumental=body.instrumental,
                 vocal_gender=vocal_gender,
+                vocal_language=body.vocal_language,
                 model_version=body.model_version,
                 duration_s=body.duration_s,
                 weirdness=body.weirdness,
