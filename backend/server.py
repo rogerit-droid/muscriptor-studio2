@@ -61,7 +61,10 @@ from backend.music_engine.mt3_vocab import (
     MT3_INSTRUMENT_GM_PROGRAM,
 )
 from backend.music_engine.free_quota import FreeQuotaExceeded, reserve_free_generation, release_free_generation
+from backend.music_engine.music_job_store import create_music_job, get_music_job, update_music_job
+from backend.music_engine.ace_step_provider import AceStepError, poll_ace_step_task, submit_ace_step_task
 from backend.music_engine.suno_engine import (
+    _generate_cover_svg,
     _try_apibox_upstream,
     generate_lyrics,
     generate_suno_song,
@@ -761,6 +764,47 @@ def create_app() -> FastAPI:
             "balance_after": user.get("tokens_balance", 0),
             "free_quota": True,
         }
+
+        # New UI endpoints are asynchronous: the provider owns the shared queue,
+        # and Vercel only submits/polls short requests rather than holding one function open.
+        if request.url.path.endswith("/song") or request.url.path.endswith("/instrumental"):
+            try:
+                provider_task = await submit_ace_step_task(
+                    prompt=f"{style_full} {body.prompt}".strip(),
+                    lyrics=body.lyrics,
+                    instrumental=body.instrumental,
+                    vocal_gender=vocal_gender,
+                    vocal_language=body.vocal_language,
+                    duration_s=body.duration_s,
+                )
+                job_id = create_music_job(
+                    user["id"],
+                    provider_task,
+                    {
+                        "prompt": body.prompt,
+                        "title": body.title or body.prompt[:36].title() or "AuraSonic Song",
+                        "style": style_full,
+                        "lyrics": body.lyrics,
+                        "instrumental": body.instrumental,
+                        "vocal_gender": vocal_gender,
+                        "vocal_language": body.vocal_language,
+                        "duration_s": body.duration_s,
+                    },
+                    quota,
+                )
+                return {"job_id": job_id, "status": "queued", "quota": quota, "token_charge": charge}
+            except Exception as exc:
+                try:
+                    release_free_generation(user["id"])
+                except Exception:
+                    pass
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "message": "Không thể gửi tác vụ vào hàng đợi ACE-Step. Quota đã được trả lại.",
+                        "provider_error": str(exc)[:500],
+                    },
+                ) from exc
 
         try:
             song_data = await generate_suno_song(
