@@ -326,7 +326,8 @@ async def generate_suno_song(
     custom_mode: bool = False,
     instrumental: bool = False,
     vocal_gender: str = "female",
-    model_version: str = "suno-v5",
+    vocal_language: str = "vi",
+    model_version: str = "ace-step-1.5",
     duration_s: int = 32,
     weirdness: float = 0.35,
     style_influence: float = 0.75,
@@ -368,7 +369,7 @@ async def generate_suno_song(
             lyrics=resolved_lyrics,
             instrumental=instrumental,
             vocal_gender=vocal_gender,
-            vocal_language=os.environ.get("AURASONIC_VOCAL_LANGUAGE", "vi"),
+            vocal_language=vocal_language,
             duration_s=duration_s,
             title=resolved_title,
         )
