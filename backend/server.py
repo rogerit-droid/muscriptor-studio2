@@ -60,6 +60,7 @@ from backend.music_engine.mt3_vocab import (
     INSTRUMENT_LABELS,
     MT3_INSTRUMENT_GM_PROGRAM,
 )
+from backend.music_engine.free_quota import FreeQuotaExceeded, reserve_free_generation, release_free_generation
 from backend.music_engine.suno_engine import (
     _try_apibox_upstream,
     generate_lyrics,
@@ -736,16 +737,30 @@ def create_app() -> FastAPI:
                 style_full = f"{p0['style']} {style_full}".strip()
                 vocal_gender = p0["vocal_gender"]
 
-        charge = _charge_tokens_or_402(
-            user,
-            "suno_generate",
-            {
-                "duration_s": body.duration_s,
-                "instrumental": body.instrumental,
-                "model_version": body.model_version,
-            },
-            f"Tạo bài hát Suno ({body.model_version}, {body.duration_s}s)",
-        )
+        try:
+            quota = reserve_free_generation(user["id"])
+        except FreeQuotaExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "message": str(exc),
+                    "used": exc.used,
+                    "daily_limit": exc.limit,
+                    "remaining": 0,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Không thể kiểm tra quota miễn phí trên Firestore. Tạm dừng tạo nhạc để tránh vượt hạn mức.",
+            ) from exc
+
+        # The agreed free tier is quota-limited; do not deduct paid app tokens.
+        charge = {
+            "tokens_cost": 0,
+            "balance_after": user.get("tokens_balance", 0),
+            "free_quota": True,
+        }
 
         try:
             song_data = await generate_suno_song(
@@ -766,6 +781,10 @@ def create_app() -> FastAPI:
                 api_box_url=sys_cfg.get("API_BOX_URL", "https://api.box/v1"),
             )
         except Exception as exc:
+            try:
+                release_free_generation(user["id"])
+            except Exception:
+                pass
             refunded = {"balance_after": user.get("tokens_balance", 0)}
             if int(charge.get("tokens_cost", 0)) > 0:
                 refunded = db.refund_tokens(
@@ -825,7 +844,7 @@ def create_app() -> FastAPI:
             latency,
             charge["tokens_cost"],
         )
-        return {"song": saved_song, "project": proj, "token_charge": charge}
+        return {"song": saved_song, "project": proj, "token_charge": charge, "quota": quota}
 
     @app.post("/api/v1/music/extend")
     async def api_suno_extend(
