@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { firebaseAuth } from "./lib/firebase";
 import {
   checkProjectName,
   fetchCatalog,
@@ -156,15 +157,26 @@ export function App() {
   };
 
   useEffect(() => {
-    Promise.all([fetchCatalog(), fetchMe().catch(() => null)])
-      .then(([cat, meRes]) => {
+    let active = true;
+    (async () => {
+      try {
+        // Wait until Firebase restores its persisted session before calling the API.
+        await firebaseAuth.authStateReady();
+        const [cat, meRes] = await Promise.all([
+          fetchCatalog(),
+          fetchMe().catch(() => null),
+        ]);
+        if (!active) return;
         setCatalog(cat);
         if (meRes) {
           setUser(meRes.user);
           setPlan(meRes.plan);
         }
-      })
-      .finally(() => setBooting(false));
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   const durationSec = Math.max(8, notes.reduce((m, n) => Math.max(m, n.end), 8));
