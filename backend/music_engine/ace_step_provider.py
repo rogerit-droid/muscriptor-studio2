@@ -64,6 +64,8 @@ async def generate_ace_step_song(
     payload = {
         "prompt": caption,
         "lyrics": "[Instrumental]" if instrumental else lyrics,
+        "sample_mode": bool(not instrumental and not lyrics.strip()),
+        "sample_query": caption if not instrumental and not lyrics.strip() else "",
         "task_type": "text2music",
         "audio_duration": max(10, min(600, int(duration_s))),
         "audio_format": "wav",
@@ -84,6 +86,8 @@ async def generate_ace_step_song(
                 hosted_payload = {
                     "caption": caption,
                     "lyrics": "[Instrumental]" if instrumental else lyrics,
+                    "sample_mode": bool(not instrumental and not lyrics.strip()),
+                    "sample_query": caption if not instrumental and not lyrics.strip() else "",
                     "thinking": True,
                     "vocal_language": payload["vocal_language"],
                     "audio_format": "wav",
@@ -150,6 +154,7 @@ async def generate_ace_step_song(
                 "musical_key": str(metas.get("keyscale") or "C Major").split()[0],
                 "duration_s": float(metas.get("duration") or duration_s),
                 "generation_info": completed.get("generation_info", ""),
+                "lyrics": str(completed.get("lyrics") or lyrics),
                 "task_id": task_id,
             }
         except httpx.HTTPStatusError as exc:
