@@ -229,7 +229,7 @@ export function SunoStudioPanel(props: {
         method: "POST",
         headers,
         credentials: "include",
-        body: JSON.stringify({ audio_b64: song.audio_b64, title: song.title, format }),
+        body: JSON.stringify({ audio_b64: song.audio_b64, title: song.title, format, source_format: song.metadata?.audio_format ?? "wav" }),
       });
       if (!resp.ok) {
         const txt = await resp.text();
@@ -449,7 +449,7 @@ export function SunoStudioPanel(props: {
                 </div>
                 <audio
                   controls
-                  src={`data:audio/wav;base64,${activeSong.audio_b64}`}
+                  src={`data:${activeSong.metadata?.audio_format === "mp3" ? "audio/mpeg" : "audio/wav"};base64,${activeSong.audio_b64}`}
                   className="w-full h-9"
                 />
                 <div className="flex flex-wrap gap-2 pt-1">
