@@ -739,22 +739,40 @@ def create_app() -> FastAPI:
             f"Tạo bài hát Suno ({body.model_version}, {body.duration_s}s)",
         )
 
-        song_data = await generate_suno_song(
-            prompt=body.prompt,
-            title=body.title,
-            style=style_full,
-            lyrics=body.lyrics,
-            custom_mode=body.custom_mode,
-            instrumental=body.instrumental,
-            vocal_gender=vocal_gender,
-            model_version=body.model_version,
-            duration_s=body.duration_s,
-            weirdness=body.weirdness,
-            style_influence=body.style_influence,
-            gemini_api_key=sys_cfg.get("GEMINI_API_KEY"),
-            api_box_key=sys_cfg.get("API_BOX_KEY") if body.use_cloud_apibox else None,
-            api_box_url=sys_cfg.get("API_BOX_URL", "https://api.box/v1"),
-        )
+        try:
+            song_data = await generate_suno_song(
+                prompt=body.prompt,
+                title=body.title,
+                style=style_full,
+                lyrics=body.lyrics,
+                custom_mode=body.custom_mode,
+                instrumental=body.instrumental,
+                vocal_gender=vocal_gender,
+                model_version=body.model_version,
+                duration_s=body.duration_s,
+                weirdness=body.weirdness,
+                style_influence=body.style_influence,
+                gemini_api_key=sys_cfg.get("GEMINI_API_KEY"),
+                api_box_key=sys_cfg.get("API_BOX_KEY") if body.use_cloud_apibox else None,
+                api_box_url=sys_cfg.get("API_BOX_URL", "https://api.box/v1"),
+            )
+        except Exception as exc:
+            refunded = {"balance_after": user.get("tokens_balance", 0)}
+            if int(charge.get("tokens_cost", 0)) > 0:
+                refunded = db.refund_tokens(
+                    user["id"],
+                    int(charge["tokens_cost"]),
+                    "Hoàn Token do ACE-Step không tạo được audio",
+                    {"provider": "ACE-Step 1.5", "error": str(exc)[:300]},
+                )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "message": "Nhà cung cấp AI chưa sẵn sàng hoặc tác vụ tạo nhạc thất bại. Token đã được hoàn nếu đã thu.",
+                    "provider_error": str(exc)[:500],
+                    "balance_after": refunded.get("balance_after"),
+                },
+            ) from exc
 
         tracks_meta = [
             {"instrument": inst, "volume": 0.9, "pan": 0.0, "muted": False, "solo": False}
