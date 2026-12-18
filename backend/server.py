@@ -890,6 +890,100 @@ def create_app() -> FastAPI:
         )
         return {"song": saved_song, "project": proj, "token_charge": charge, "quota": quota}
 
+    @app.get("/api/v1/music/jobs/{job_id}")
+    async def api_music_job_status(
+        job_id: str,
+        user: dict[str, Any] = Depends(get_current_user),
+    ):
+        job = get_music_job(user["id"], job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ hoặc bạn không có quyền truy cập.")
+        if job.get("status") == "completed":
+            return {"status": "completed", "already_completed": True}
+        if job.get("status") == "failed":
+            return {"status": "failed", "error": job.get("error", "Tác vụ đã thất bại.")}
+
+        try:
+            result = await poll_ace_step_task(
+                str(job["provider_task_id"]),
+                bool(job.get("provider_native_api")),
+            )
+        except Exception as exc:
+            # Keep the durable job and quota reservation; a transient poll failure
+            # must not create another upstream generation.
+            update_music_job(job_id, {"status": "queued", "last_poll_error": str(exc)[:400]})
+            return {"status": "queued", "message": "Chưa lấy được trạng thái từ ACE-Step; sẽ thử kiểm tra lại."}
+
+        if result["status"] in ("queued", "running"):
+            update_music_job(
+                job_id,
+                {
+                    "status": result["status"],
+                    "queue_position": result.get("queue_position"),
+                    "eta_seconds": result.get("eta_seconds"),
+                },
+            )
+            return {
+                "status": result["status"],
+                "queue_position": result.get("queue_position"),
+                "eta_seconds": result.get("eta_seconds"),
+                "quota": job.get("quota"),
+            }
+
+        if result["status"] == "failed":
+            try:
+                release_free_generation(user["id"])
+            finally:
+                update_music_job(job_id, {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")})
+            return {"status": "failed", "error": result.get("error", "ACE-Step generation failed.")}
+
+        meta = job.get("metadata") or {}
+        title = str(meta.get("title") or "AuraSonic Song")
+        instrumental = bool(meta.get("instrumental"))
+        lyrics = "" if instrumental else str(result.get("lyrics") or meta.get("lyrics") or "")
+        audio_b64 = base64.b64encode(result["audio_bytes"]).decode("ascii")
+        style = str(meta.get("style") or "ACE-Step 1.5")
+        duration_s = float(result.get("duration_s") or meta.get("duration_s") or 32)
+        bpm = int(result.get("bpm") or 110)
+        musical_key = str(result.get("musical_key") or "C")
+        cover_svg = _generate_cover_svg(title, style, str(meta.get("prompt") or title))
+
+        project = db.save_project(
+            user["id"],
+            name=title,
+            bpm=bpm,
+            beats_per_bar=4,
+            musical_key=musical_key,
+            scale_type="major",
+            duration_s=duration_s,
+            notes=[],
+            tracks=[],
+            ai_prompt=str(meta.get("prompt") or ""),
+        )
+        song = db.save_song(
+            user["id"],
+            project_id=project["id"],
+            title=project["name"],
+            style=style,
+            lyrics=lyrics,
+            vocal_gender="instrumental" if instrumental else str(meta.get("vocal_gender") or "female"),
+            model_version="ACE-Step 1.5",
+            bpm=bpm,
+            musical_key=musical_key,
+            duration_s=duration_s,
+            audio_b64=audio_b64,
+            cover_svg=cover_svg,
+            metadata={"provider": "ACE-Step 1.5", "provider_task_id": job["provider_task_id"], "instruments": [], "timestamps": []},
+        )
+        update_music_job(job_id, {"status": "completed", "song_id": song["id"], "project_id": project["id"]})
+        return {
+            "status": "completed",
+            "song": song,
+            "project": project,
+            "quota": job.get("quota"),
+            "token_charge": {"tokens_cost": 0, "balance_after": user.get("tokens_balance", 0), "free_quota": True},
+        }
+
     @app.post("/api/v1/music/extend")
     async def api_suno_extend(
         body: SunoExtendRequest,
