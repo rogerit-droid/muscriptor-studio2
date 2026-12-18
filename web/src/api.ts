@@ -351,7 +351,8 @@ export async function exportFile(payload: {
   tokensCost: number;
   balanceAfter: number | null;
 }> {
-  const token = getStoredToken();
+  const firebaseUser = firebaseAuth.currentUser;
+  const token = firebaseUser ? await firebaseUser.getIdToken() : getStoredToken();
   const headers = new Headers({ "Content-Type": "application/json" });
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
