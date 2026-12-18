@@ -120,7 +120,7 @@ class _PostgresConnection:
 
 @contextmanager
 def get_conn():
-    database_url = os.environ.get("DATABASE_URL", "").strip()
+    database_url = (os.environ.get("MUSCRIPTOR_POSTGRES_URL") or os.environ.get("DATABASE_URL", "")).strip()
     backend = os.environ.get("MUSCRIPTOR_DATABASE_BACKEND", "postgres").strip().lower()
     if database_url and backend == "postgres":
         if psycopg is None:
