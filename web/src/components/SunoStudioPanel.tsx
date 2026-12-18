@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch, estimateTokens, getStoredToken, loadProject, saveBlobToDisk } from "../api";
-import type { StudioAudioEngine } from "../audioEngine";
 import { LANGUAGES, tr, type LangCode } from "../i18n";
 import type { PersonaItem, ProjectFull, RollNote, SunoSong, WorkloadEstimate } from "../types";
 import {
@@ -32,7 +31,6 @@ const META_TAGS = ["[Intro]", "[Verse 1]", "[Pre-Chorus]", "[Chorus]", "[Verse 2
 export function SunoStudioPanel(props: {
   lang: LangCode;
   isAdminFree: boolean;
-  audio: StudioAudioEngine;
   pianoRollTitle: string;
   pianoRollBpm: number;
   pianoRollKey: string;
@@ -44,7 +42,6 @@ export function SunoStudioPanel(props: {
   const {
     lang,
     isAdminFree,
-    audio,
     pianoRollTitle,
     pianoRollBpm,
     pianoRollKey,
@@ -63,7 +60,7 @@ export function SunoStudioPanel(props: {
   );
   const [instrumental, setInstrumental] = useState(false);
   const [vocalGender, setVocalGender] = useState<"female" | "male">("female");
-  const [modelVer] = useState("ace-step-1.5");
+  const modelVer = "ace-step-1.5";
   const [durationS, setDurationS] = useState(32);
   const [weirdness, setWeirdness] = useState(0.35);
   const [styleInfluence, setStyleInfluence] = useState(0.75);
