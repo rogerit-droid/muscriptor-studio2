@@ -714,10 +714,17 @@ def create_app() -> FastAPI:
         return {**res, "token_charge": charge}
 
     @app.post("/api/v1/music/generate")
+    @app.post("/api/v1/music/song")
+    @app.post("/api/v1/music/instrumental")
     async def api_suno_generate(
         body: SunoGenerateRequest,
+        request: Request,
         user: dict[str, Any] = Depends(get_current_user),
     ):
+        if request.url.path.endswith("/instrumental") and not body.instrumental:
+            raise HTTPException(status_code=422, detail="Endpoint nhạc không lời yêu cầu instrumental=true.")
+        if request.url.path.endswith("/song") and body.instrumental:
+            raise HTTPException(status_code=422, detail="Endpoint ca khúc yêu cầu instrumental=false.")
         t0 = time.monotonic()
         sys_cfg = db.get_system_settings()
         style_full = body.style
