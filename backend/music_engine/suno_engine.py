@@ -16,6 +16,7 @@ import httpx
 import numpy as np
 
 from backend.music_engine.ai_assistant import generate_ai_composition
+from backend.music_engine.ace_step_provider import AceStepError, generate_ace_step_song
 from backend.music_engine.audio_dsp import (
     SAMPLE_RATE,
     apply_mastering_chain,
@@ -334,21 +335,8 @@ async def generate_suno_song(
     api_box_url: str = "https://api.box/v1",
 ) -> dict[str, Any]:
     """Generate a full Suno-style song: lyrics + instrumental MIDI + vocal mix + WAV + cover art."""
+    # Do not silently call paid third-party music APIs. ACE-Step is the configured open model.
     cloud_res = None
-    if api_box_key:
-        cloud_res = await _try_apibox_upstream(
-            api_box_key=api_box_key,
-            base_url=api_box_url,
-            endpoint="/music/generate",
-            payload={
-                "prompt": prompt,
-                "title": title,
-                "tags": style,
-                "lyrics": lyrics,
-                "make_instrumental": instrumental,
-                "model": model_version,
-            },
-        )
 
     style_prompt = f"{style} {prompt}".strip()
     if not custom_mode or not lyrics.strip():
@@ -366,6 +354,45 @@ async def generate_suno_song(
     else:
         resolved_lyrics = lyrics.strip()
         resolved_title = title.strip() or "Custom Song"
+
+    # Route real song generation to ACE-Step 1.5. Never fake a singer with TTS/formants.
+    ace_step_url = os.environ.get("ACESTEP_API_URL", "").strip()
+    if not instrumental and not ace_step_url:
+        raise AceStepError(
+            "Chưa cấu hình ACESTEP_API_URL cho ACE-Step 1.5. "
+            "Tính năng ca sĩ AI tạm dừng thay vì phát âm thanh đọc lời giả lập."
+        )
+    if ace_step_url:
+        ace = await generate_ace_step_song(
+            prompt=style_prompt,
+            lyrics=resolved_lyrics,
+            instrumental=instrumental,
+            vocal_gender=vocal_gender,
+            vocal_language=os.environ.get("AURASONIC_VOCAL_LANGUAGE", "vi"),
+            duration_s=duration_s,
+            title=resolved_title,
+        )
+        audio_b64 = base64.b64encode(ace["audio_bytes"]).decode("ascii")
+        meta_style = style or "ACE-Step 1.5 AI Music"
+        return {
+            "title": resolved_title,
+            "style": meta_style,
+            "lyrics": "" if instrumental else resolved_lyrics,
+            "vocal_gender": "instrumental" if instrumental else vocal_gender,
+            "model_version": "ACE-Step 1.5",
+            "bpm": ace["bpm"],
+            "beats_per_bar": 4,
+            "musical_key": ace["musical_key"],
+            "scale_type": "major",
+            "duration_s": round(ace["duration_s"], 2),
+            "instruments": [],
+            "notes": [],
+            "timestamps": [],
+            "audio_b64": audio_b64,
+            "cover_svg": _generate_cover_svg(resolved_title, meta_style, prompt),
+            "cloud_proxy": {"provider": "ACE-Step 1.5", "task_id": ace["task_id"]},
+            "settings": {"weirdness": weirdness, "style_influence": style_influence},
+        }
 
     # Map duration_s cleanly to bars based on inferred BPM
     approx_bars = max(8, min(48, round(duration_s / 2.0)))
