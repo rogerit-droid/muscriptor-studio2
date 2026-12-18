@@ -92,7 +92,7 @@ export function SunoStudioPanel(props: {
     setStyle(`${pianoRollBpm} BPM, Key ${pianoRollKey} ${pianoRollScale}, ${insts || "Piano & Synth"}`);
     setPrompt(`Phát triển ca khúc dựa trên bản phối ${pianoRollTitle} (${pianoRollBpm} BPM, giọng ${pianoRollKey} ${pianoRollScale}, ${pianoRollNotes.length} nốt)`);
     setCustomMode(true);
-    setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang Suno AI Vocal Publisher!`);
+    setInfoMsg(`Đã chuyển bản phối "${pianoRollTitle}" (${pianoRollNotes.length} nốt, ${pianoRollBpm} BPM) sang AuraSonic AI Song Studio!`);
   }
 
   async function handleCreateSong() {
@@ -271,8 +271,8 @@ export function SunoStudioPanel(props: {
           {!instrumental && (
             <select value={vocalGender} onChange={(e) => setVocalGender(e.target.value as "female" | "male")}
               className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2">
-              <option value="female">Giọng ca nữ (AI)</option>
-              <option value="male">Giọng ca nam (AI)</option>
+              <option value="female">Ưu tiên giọng ca nữ</option>
+              <option value="male">Ưu tiên giọng ca nam</option>
             </select>
           )}
           <select value={singLang} onChange={(e) => setSingLang(e.target.value as LangCode)}
@@ -290,7 +290,7 @@ export function SunoStudioPanel(props: {
             onChange={(e) => setSelectedPersonaId(e.target.value)}
             className="w-full rounded-lg bg-[#0b0c10] border border-white/15 px-3 py-2 text-xs"
           >
-            <option value="">— Persona (Voice &amp; Style DNA) —</option>
+            <option value="">— Persona (phong cách ca sĩ) —</option>
             {personas.map((p) => (
               <option key={p.id} value={p.id}>{p.name} ({p.style})</option>
             ))}
