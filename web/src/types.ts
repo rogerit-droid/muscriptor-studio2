@@ -82,6 +82,8 @@ export interface SunoSong {
   metadata?: {
     timestamps?: { section: string; text: string; start: number; end: number }[];
     instruments?: string[];
+    audio_format?: "wav" | "mp3";
+    provider?: string;
   };
   created_at: string;
 }
