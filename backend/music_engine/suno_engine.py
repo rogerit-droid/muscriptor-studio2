@@ -290,19 +290,9 @@ async def generate_suno_song(
     # Synthesize instrumental bed
     inst_stereo = synthesize_notes_to_stereo(notes, sr=SAMPLE_RATE)
     timestamps: list[dict[str, Any]] = []
-
-    if not instrumental and resolved_lyrics:
-        vocal_stereo, timestamps = await _synthesize_vocal_pcm(
-            resolved_lyrics,
-            vocal_gender=vocal_gender,
-            target_duration_s=len(inst_stereo) / SAMPLE_RATE,
-            sr=SAMPLE_RATE,
-        )
-        n_min = min(len(inst_stereo), len(vocal_stereo))
-        # Duck instrumental slightly under vocal
-        blended = inst_stereo[:n_min] * 0.72 + vocal_stereo[:n_min] * 1.05
-    else:
-        blended = inst_stereo
+    if not instrumental:
+        raise AceStepError("Không có bộ máy ca hát AI khả dụng; từ chối tạo vocal giả bằng TTS hoặc DSP.")
+    blended = inst_stereo
 
     mastered = apply_mastering_chain(
         blended,
