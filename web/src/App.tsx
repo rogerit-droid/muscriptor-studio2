@@ -922,8 +922,7 @@ export function App() {
                   onSeek={(s) => audio.seek(s)}
                   tool={tool}
                   snapStepsPerBeat={snapSteps}
-                  audio={audio}
-                />
+                      />
               </div>
             </div>
 
