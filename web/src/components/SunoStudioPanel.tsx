@@ -65,7 +65,7 @@ export function SunoStudioPanel(props: {
   );
   const [instrumental, setInstrumental] = useState(false);
   const [vocalGender, setVocalGender] = useState<"female" | "male">("female");
-  const [modelVer, setModelVer] = useState<"suno-v5" | "suno-v4.5" | "suno-v4.0">("suno-v5");
+  const [modelVer] = useState("ace-step-1.5");
   const [durationS, setDurationS] = useState(32);
   const [weirdness, setWeirdness] = useState(0.35);
   const [styleInfluence, setStyleInfluence] = useState(0.75);
@@ -369,62 +369,40 @@ export function SunoStudioPanel(props: {
           {tr(lang, "importFromRoll")} ({pianoRollNotes.length} nốt • {pianoRollBpm} BPM)
         </button>
 
-        {/* Live Web Audio + Web Speech Sync Preview */}
-        <div className="rounded-xl bg-[#0b0c10] border border-white/10 p-3 space-y-2">
-          <button
-            type="button"
-            onClick={startSyncedPreview}
-            className={`w-full py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition ${
-              syncPlaying
-                ? "bg-[#ff5b7a] text-white animate-pulse"
-                : "bg-[#4ad295]/20 border border-[#4ad295]/40 text-[#4ad295] hover:bg-[#4ad295]/30"
-            }`}
-          >
-            {syncPlaying ? <Square className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
-            {syncPlaying ? tr(lang, "stopSyncPreview") : tr(lang, "syncPreviewBtn")}
-          </button>
-          {syncPlaying && activeLineIdx >= 0 && singableLines[activeLineIdx] && (
-            <div className="text-center text-xs font-semibold text-[#ff9aac] py-1">
-              ♪ {singableLines[activeLineIdx]} ♪
-            </div>
-          )}
-        </div>
+        {!instrumental && (
+          <div className="rounded-xl bg-[#4ad295]/10 border border-[#4ad295]/30 p-3 text-xs text-[#b8f5d6]">
+            Chế độ này gửi lời bài hát trực tiếp đến ACE-Step 1.5 để tạo giọng hát theo giai điệu. Không dùng đọc lời bằng trình duyệt làm vocal.
+          </div>
+        )}
 
-        {/* Model + Vocal + Language */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <select
-            value={modelVer}
-            onChange={(e) => setModelVer(e.target.value as typeof modelVer)}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2 font-mono"
-          >
-            <option value="suno-v5">Suno v5.0</option>
-            <option value="suno-v4.5">Suno v4.5</option>
-            <option value="suno-v4.0">Suno v4.0</option>
+        {/* Separate products: sung song vs instrumental */}
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => setInstrumental(false)}
+            className={`rounded-xl border px-3 py-3 text-left text-xs font-bold transition ${!instrumental ? "bg-[#ff5b7a]/15 border-[#ff5b7a] text-white" : "bg-white/5 border-white/10 text-[#aaacb9]"}`}>
+            <span className="block text-sm">🎤 Ca khúc có ca sĩ AI</span>
+            <span className="block mt-1 text-[10px] font-normal opacity-75">AI hát lời bài hát thành vocal thực</span>
+          </button>
+          <button type="button" onClick={() => setInstrumental(true)}
+            className={`rounded-xl border px-3 py-3 text-left text-xs font-bold transition ${instrumental ? "bg-[#38bdf8]/15 border-[#38bdf8] text-white" : "bg-white/5 border-white/10 text-[#aaacb9]"}`}>
+            <span className="block text-sm">🎹 Nhạc không lời</span>
+            <span className="block mt-1 text-[10px] font-normal opacity-75">Chỉ giai điệu và nhạc cụ</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          {!instrumental && (
+            <select value={vocalGender} onChange={(e) => setVocalGender(e.target.value as "female" | "male")}
+              className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2">
+              <option value="female">Giọng ca nữ (AI)</option>
+              <option value="male">Giọng ca nam (AI)</option>
+            </select>
+          )}
+          <select value={singLang} onChange={(e) => setSingLang(e.target.value as LangCode)}
+            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2">
+            {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
-          <select
-            value={instrumental ? "inst" : vocalGender}
-            onChange={(e) => {
-              if (e.target.value === "inst") setInstrumental(true);
-              else {
-                setInstrumental(false);
-                setVocalGender(e.target.value as "female" | "male");
-              }
-            }}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2"
-          >
-            <option value="female">Giọng Nữ</option>
-            <option value="male">Giọng Nam</option>
-            <option value="inst">Instrumental</option>
-          </select>
-          <select
-            value={singLang}
-            onChange={(e) => setSingLang(e.target.value as LangCode)}
-            className="rounded-lg bg-[#0b0c10] border border-white/15 px-2 py-2"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>{l.label}</option>
-            ))}
-          </select>
+          <div className="rounded-lg bg-white/5 border border-white/10 px-2 py-2 text-[#4ad295] font-semibold">
+            ACE-Step 1.5 · Open-source
+          </div>
         </div>
 
         {personas.length > 0 && (
@@ -461,7 +439,7 @@ export function SunoStudioPanel(props: {
           />
         </div>
 
-        {customMode && (
+        {customMode && !instrumental && (
           <>
             <input
               type="text"
@@ -540,10 +518,10 @@ export function SunoStudioPanel(props: {
         >
           <Sparkles className="w-4 h-4" />
           {busy === "create"
-            ? "Đang sáng tác nhạc & giọng hát..."
-            : isAdminFree
-              ? "Tạo Ca Khúc Hoàn Chỉnh (ADMIN FREE — 0 Tokens)"
-              : `Tạo Ca Khúc (${estimate?.total_tokens ?? "..."} tokens)`}
+            ? (instrumental ? "Đang tạo nhạc không lời..." : "Đang tạo ca khúc có giọng hát AI...")
+            : instrumental
+              ? (isAdminFree ? "Tạo Nhạc Không Lời (0 Tokens)" : `Tạo Nhạc Không Lời (${estimate?.total_tokens ?? "..."} tokens)`)
+              : (isAdminFree ? "Tạo Ca Khúc Có Ca Sĩ AI (0 Tokens)" : `Tạo Ca Khúc Có Ca Sĩ AI (${estimate?.total_tokens ?? "..."} tokens)`)}
         </button>
       </div>
 
