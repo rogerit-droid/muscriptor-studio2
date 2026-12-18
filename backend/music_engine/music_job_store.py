@@ -13,7 +13,7 @@ def _jobs_collection():
     return firestore.client(app=_firebase_app()).collection("aurasonic_music_jobs")
 
 
-def create_music_job(user_id: str, provider_task: dict[str, Any], metadata: dict[str, Any], quota: dict[str, int]) -> str:
+def create_music_job(user_id: str, provider_task: dict[str, Any], metadata: dict[str, Any], quota: dict[str, Any]) -> str:
     job_id = str(uuid.uuid4())
     _jobs_collection().document(job_id).set({
         "user_id": user_id,
